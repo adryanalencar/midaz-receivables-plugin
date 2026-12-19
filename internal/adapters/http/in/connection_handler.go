@@ -1,8 +1,9 @@
 package in
 
 import (
-	"encoding/json"
-	"fmt"
+	"bytes"
+	"errors"
+	"io"
 	"time"
 
 	libLog "github.com/LerianStudio/lib-commons/v2/commons/log"
@@ -22,6 +23,8 @@ type ConnectionHandler struct {
 	providerFactory   *providers.Factory
 	encryptor         crypto.Encryptor
 	logger            libLog.Logger
+	syncHandler       *command.SyncAcquirerSalesHandler
+	ediHandler        *command.ImportAditumEdiHandler
 }
 
 func NewConnectionHandler(
@@ -86,100 +89,106 @@ func (h *ConnectionHandler) ListConnections(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusOK).JSON(connections)
 }
 
-// SyncConnection triggers an on-demand historical sales ingestion from the acquirer.
+// WithSalesSync wires the incremental sales sync and the Aditum EDI import. Without it,
+// the sync and EDI endpoints answer 503.
+func (h *ConnectionHandler) WithSalesSync(syncHandler *command.SyncAcquirerSalesHandler, ediHandler *command.ImportAditumEdiHandler) *ConnectionHandler {
+	h.syncHandler = syncHandler
+	h.ediHandler = ediHandler
+	return h
+}
+
+// SyncConnection runs the same incremental sync as the background worker, right now.
 func (h *ConnectionHandler) SyncConnection(c *fiber.Ctx) error {
+	if h.syncHandler == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "sales sync is not available (database or credentials encryptor not configured)",
+		})
+	}
+
 	connID := c.Params("id")
-
-	// 1. Fetch connection
-	conn, err := h.repo.FindAcquirerConnectionByID(c.Context(), connID)
+	result, err := h.syncHandler.Execute(c.UserContext(), connID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": err.Error(),
-		})
-	}
-	if conn == nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "connection not found",
-		})
-	}
-
-	// 2. Decrypt credentials in runtime
-	decryptedBytes, err := h.encryptor.Decrypt(conn.CredentialsEncrypted)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "failed decrypting credentials",
-		})
-	}
-
-	var creds domain.ConnectionCredentials
-	if err := json.Unmarshal(decryptedBytes, &creds); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "failed parsing decrypted credentials",
-		})
-	}
-
-	// 3. Resolve provider adapter
-	provider, err := h.providerFactory.Get(conn.AcquirerType)
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": fmt.Sprintf("unsupported acquirer: %s", conn.AcquirerType),
-		})
-	}
-
-	// 4. Fetch sales from Acquirer
-	filter := domain.SalesFilter{
-		Limit: 100,
-	}
-	sales, err := provider.FetchSales(c.Context(), &creds, filter)
-	if err != nil {
-		errMsg := err.Error()
-		h.logger.Errorf("connection %s: failed fetching sales from %s: %v", conn.ID, conn.AcquirerType, err)
-		if stateErr := h.repo.UpdateConnectionSyncState(c.Context(), conn.ID, "ERROR", &errMsg, time.Now().UTC()); stateErr != nil {
-			h.logger.Errorf("connection %s: failed recording ERROR sync state: %v", conn.ID, stateErr)
+		h.logger.Errorf("connection %s: manual sales sync failed: %v", connID, err)
+		status := fiber.StatusBadGateway
+		switch {
+		case errors.Is(err, command.ErrSyncConnectionNotFound):
+			status = fiber.StatusNotFound
+		case errors.Is(err, command.ErrSyncConnectionInactive):
+			status = fiber.StatusUnprocessableEntity
+		case errors.Is(err, command.ErrSyncAlreadyRunning):
+			status = fiber.StatusConflict
+		case result == nil:
+			status = fiber.StatusInternalServerError
 		}
-		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{
-			"error": fmt.Sprintf("failed fetching sales from %s: %s", conn.AcquirerType, err.Error()),
-		})
-	}
-
-	// 5. Ingest each sale and post D+0 entries
-	ingestedCount := 0
-	ingestErrors := make([]fiber.Map, 0)
-	for i := range sales {
-		sale := &sales[i]
-		sale.ConnectionID = conn.ID
-		sale.ReceivablesAccountID = conn.ReceivablesAccountID
-
-		err := h.ingestSaleHandler.Execute(c.Context(), command.IngestAcquirerSaleInput{
-			OrganizationID: h.cfg.MidazOrganizationID,
-			LedgerID:       h.cfg.MidazLedgerID,
-			Sale:           sale,
-		})
-		if err != nil {
-			// Continue with the remaining sales, but record the failure.
-			h.logger.Errorf("connection %s: failed ingesting sale NSU %s: %v", conn.ID, sale.NSU, err)
-			ingestErrors = append(ingestErrors, fiber.Map{"nsu": sale.NSU, "error": err.Error()})
-			continue
+		body := fiber.Map{"error": err.Error(), "connection_id": connID}
+		if result != nil {
+			body["result"] = result
 		}
-		ingestedCount++
+		return c.Status(status).JSON(body)
 	}
 
-	now := time.Now().UTC()
 	resp := fiber.Map{
 		"status":         "success",
-		"connection_id":  conn.ID,
-		"sales_ingested": ingestedCount,
-		"last_sync_at":   now.Format(time.RFC3339),
+		"connection_id":  result.ConnectionID,
+		"sales_fetched":  result.Fetched,
+		"sales_ingested": result.Ingested,
+		"sales_skipped":  result.Skipped,
+		"window_start":   result.Window.Start.Format(time.RFC3339),
+		"window_end":     result.Window.End.Format(time.RFC3339),
 	}
-	if len(ingestErrors) > 0 {
-		resp["sales_failed"] = len(ingestErrors)
-		resp["errors"] = ingestErrors
+	if result.SyncedUntil != nil {
+		resp["last_sync_at"] = result.SyncedUntil.Format(time.RFC3339)
 	}
-
-	if err := h.repo.UpdateConnectionSyncState(c.Context(), conn.ID, "SUCCESS", nil, now); err != nil {
-		h.logger.Errorf("connection %s: failed recording SUCCESS sync state: %v", conn.ID, err)
-		resp["sync_state_error"] = err.Error()
-	}
-
 	return c.Status(fiber.StatusOK).JSON(resp)
+}
+
+// ImportAditumEdi applies an Aditum EDI 3.2 file to the connection. The file is sent as
+// the raw request body, or as the "file" field of a multipart form.
+func (h *ConnectionHandler) ImportAditumEdi(c *fiber.Ctx) error {
+	if h.ediHandler == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "EDI import is not available (database or credentials encryptor not configured)",
+		})
+	}
+
+	connID := c.Params("id")
+	fileName := "upload"
+	var data []byte
+
+	if fh, err := c.FormFile("file"); err == nil {
+		fileName = fh.Filename
+		f, err := fh.Open()
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "failed opening uploaded file: " + err.Error()})
+		}
+		defer f.Close()
+		if data, err = io.ReadAll(f); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "failed reading uploaded file: " + err.Error()})
+		}
+	} else {
+		data = c.Body()
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "empty EDI file"})
+	}
+
+	result, err := h.ediHandler.Execute(c.UserContext(), connID, fileName, bytes.NewReader(data))
+	if err != nil {
+		status := fiber.StatusInternalServerError
+		switch {
+		case errors.Is(err, command.ErrSyncConnectionNotFound):
+			status = fiber.StatusNotFound
+		case errors.Is(err, command.ErrEdiNotAditumConnection), errors.Is(err, command.ErrSyncConnectionInactive),
+			errors.Is(err, command.ErrEdiInvalidFile), errors.Is(err, command.ErrEdiMerchantMismatch),
+			errors.Is(err, command.ErrEdiHasErrors):
+			status = fiber.StatusUnprocessableEntity
+		}
+		body := fiber.Map{"error": err.Error(), "connection_id": connID}
+		if result != nil {
+			body["result"] = result
+		}
+		return c.Status(status).JSON(body)
+	}
+
+	return c.Status(fiber.StatusOK).JSON(result)
 }

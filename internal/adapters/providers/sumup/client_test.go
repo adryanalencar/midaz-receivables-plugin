@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/stretchr/testify/assert"
@@ -164,4 +165,41 @@ func TestSumUpAdapter_ParseWebhook(t *testing.T) {
 		_, err := adapter.ParseWebhook(context.Background(), &domain.ConnectionCredentials{}, map[string]string{"X-Payload-Signature": validSig}, payload)
 		assert.ErrorIs(t, err, domain.ErrWebhookUnauthorized)
 	})
+}
+
+func TestSumUpAdapter_FetchSales_FollowsNextLinks(t *testing.T) {
+	queries := make([]string, 0)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("oldest_ref") == "" {
+			assert.Equal(t, "2026-06-01T00:00:00Z", r.URL.Query().Get("oldest_time"))
+			assert.Equal(t, "2026-06-02T00:00:00Z", r.URL.Query().Get("newest_time"))
+			_, _ = w.Write([]byte(`{
+				"items": [{"id": "tx_1", "transaction_code": "NSU_1", "amount": 10.0, "installments_count": 1,
+				           "timestamp": "2026-06-01T10:00:00Z", "status": "SUCCESSFUL"}],
+				"links": [{"rel": "next", "href": "limit=1&oldest_ref=tx_1&order=ascending"}]
+			}`))
+			return
+		}
+		assert.Equal(t, "tx_1", r.URL.Query().Get("oldest_ref"))
+		_, _ = w.Write([]byte(`{
+			"items": [{"id": "tx_2", "transaction_code": "NSU_2", "amount": 20.0, "installments_count": 1,
+			           "timestamp": "2026-06-01T11:00:00Z", "status": "SUCCESSFUL"}],
+			"links": []
+		}`))
+	}))
+	defer ts.Close()
+
+	adapter := NewAdapter(ts.URL, ts.Client())
+	sales, err := adapter.FetchSales(context.Background(), &domain.ConnectionCredentials{APIKey: "k"}, domain.SalesFilter{
+		StartDate: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
+		EndDate:   time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC),
+		Limit:     1,
+	})
+	require.NoError(t, err)
+	require.Len(t, queries, 2)
+	require.Len(t, sales, 2)
+	assert.Equal(t, "NSU_1", sales[0].NSU)
+	assert.Equal(t, "NSU_2", sales[1].NSU)
 }

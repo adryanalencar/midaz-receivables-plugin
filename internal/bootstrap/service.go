@@ -36,7 +36,7 @@ func (s *Service) Run() {
 	// 1. Start optional background worker
 	if s.Worker != nil {
 		s.Worker.Start(ctx)
-		s.Logger.Infof("Background worker started")
+		s.Logger.Infof("Background workers started")
 	}
 
 	// 2. Graceful shutdown signal channel

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 
 	libCommons "github.com/LerianStudio/lib-commons/v2/commons"
@@ -16,6 +17,7 @@ import (
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/crypto"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/services/command"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/services/query"
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/workers"
 )
 
 func main() {
@@ -94,6 +96,9 @@ func main() {
 	var settleMatchedHandler *command.SettleMatchedReceivableHandler
 	var reverseSaleHandler *command.ReverseAcquirerSaleHandler
 	var calendarHandler *query.GetCalendarHandler
+	var syncSalesHandler *command.SyncAcquirerSalesHandler
+	var importEdiHandler *command.ImportAditumEdiHandler
+	backgroundWorkers := make([]bootstrap.BackgroundWorker, 0, 1)
 
 	if repo != nil {
 		createAccountHandler = command.NewCreateReceivablesAccountHandler(repo, midazClient, cfg)
@@ -104,13 +109,31 @@ func main() {
 
 		if encryptor != nil {
 			createConnectionHandler = command.NewCreateAcquirerConnectionHandler(repo, providerFactory, encryptor)
+			syncSalesHandler = command.NewSyncAcquirerSalesHandler(repo, providerFactory, encryptor, ingestSaleHandler, cfg)
+			importEdiHandler = command.NewImportAditumEdiHandler(repo, encryptor, ingestSaleHandler, cfg)
+		}
+
+		switch {
+		case !cfg.SalesSyncEnabled:
+			logger.Infof("Acquirer sales sync worker disabled (SALES_SYNC_ENABLED=false)")
+		case syncSalesHandler == nil:
+			logger.Warnf("Acquirer sales sync worker not started: CREDENTIALS_ENCRYPTION_KEY is not configured")
+		default:
+			ediImporter := func(ctx context.Context, connectionID, fileName string, data []byte) (*command.EdiImportResult, error) {
+				return importEdiHandler.Execute(ctx, connectionID, fileName, bytes.NewReader(data))
+			}
+			backgroundWorkers = append(backgroundWorkers, workers.NewSalesSyncWorker(cfg, repo, syncSalesHandler, ediImporter))
+			logger.Infof("Acquirer sales sync worker enabled (tick %ds, backfill %dd, overlap %dh, EDI inbox %q)",
+				cfg.SalesSyncTickSeconds, cfg.SalesSyncInitialBackfillDays, cfg.SalesSyncOverlapHours, cfg.AditumEdiInboxDir)
 		}
 	}
 
 	// 11. Inbound HTTP Adapters & Handlers
 	manifestHandler := httpIn.NewManifestHandler(cfg)
 	accountHandler := httpIn.NewAccountHandler(cfg, repo, createAccountHandler, calendarHandler, midazClient)
-	connectionHandler := httpIn.NewConnectionHandler(cfg, repo, createConnectionHandler, ingestSaleHandler, providerFactory, encryptor).WithLogger(logger)
+	connectionHandler := httpIn.NewConnectionHandler(cfg, repo, createConnectionHandler, ingestSaleHandler, providerFactory, encryptor).
+		WithLogger(logger).
+		WithSalesSync(syncSalesHandler, importEdiHandler)
 	var settlementHandler *httpIn.SettlementHandler
 	if repo != nil {
 		settlementHandler = httpIn.NewSettlementHandler(cfg, repo, settleMatchedHandler)
@@ -134,6 +157,9 @@ func main() {
 		FiberApp: router,
 		Config:   cfg,
 		Logger:   logger,
+	}
+	if len(backgroundWorkers) > 0 {
+		service.Worker = workers.NewGroup(backgroundWorkers...)
 	}
 
 	service.Run()

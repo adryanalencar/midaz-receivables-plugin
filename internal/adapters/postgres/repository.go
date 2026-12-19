@@ -17,7 +17,7 @@ var (
 	ErrAccountNotFound     = errors.New("repository: receivables account not found")
 	ErrConnectionNotFound  = errors.New("repository: acquirer connection not found")
 	ErrSaleNotFound        = errors.New("repository: acquirer sale not found")
-	ErrInstallmentNotFound = errors.New("repository: receivable installment not found")
+	ErrInstallmentNotFound = domain.ErrInstallmentNotFound
 )
 
 type Repository struct {
