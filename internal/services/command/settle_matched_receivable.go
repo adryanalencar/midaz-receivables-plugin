@@ -10,9 +10,11 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// MatchedReceivableItem identifies one expected installment that the external reconciler
+// paired with the bank deposit.
 type MatchedReceivableItem struct {
-	SourceARecordID string          `json:"source_a_record_id"` // e.g. "REC-SUMUP-987654321-1"
-	Amount          decimal.Decimal `json:"amount"`             // e.g. 97.00
+	ReceivableCode string          `json:"receivableCode"` // Deterministic code, e.g. "REC-SUMUP-987654321-1"
+	Amount         decimal.Decimal `json:"amount"`         // e.g. 97.00 (defaults to the installment net amount)
 }
 
 type SettlementDeductionItem struct {
@@ -22,11 +24,13 @@ type SettlementDeductionItem struct {
 	Amount      decimal.Decimal `json:"amount"`
 }
 
+// SettleMatchedReceivableInput is sent by the external reconciler once it has decided that a
+// bank deposit corresponds to one or more receivables. The deposit is then posted in Midaz with
+// the receivables account as its source (never from the external clearing account).
 type SettleMatchedReceivableInput struct {
 	OrganizationID           string                    `json:"organizationId"`
 	LedgerID                 string                    `json:"ledgerId"`
-	MatchID                  string                    `json:"matchId"`
-	MatcherRunID             string                    `json:"matcherRunId"`
+	ReconciliationID         string                    `json:"reconciliationId"`         // Reference of the reconciler's decision
 	BankTransactionID        string                    `json:"bankTransactionId"`        // e.g. "OFP-SICREDI-998877"
 	TargetOpenFinanceAccount string                    `json:"targetOpenFinanceAccount"` // e.g. "@contadomeucliente_of_sicredi"
 	TotalDepositAmount       decimal.Decimal           `json:"totalDepositAmount"`       // Net amount deposited in bank
@@ -45,8 +49,8 @@ type IOpenFinanceNotifier interface {
 }
 
 type SettleMatchedReceivableHandler struct {
-	repo               domain.IReceivablesRepository
-	midazClient        domain.IMidazLedgerClient
+	repo                domain.IReceivablesRepository
+	midazClient         domain.IMidazLedgerClient
 	openFinanceNotifier IOpenFinanceNotifier
 }
 
@@ -81,9 +85,9 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 	var parentAccount *domain.ReceivablesAccount
 
 	for _, item := range input.Items {
-		acquirer, nsu, installmentNum, err := domain.ParseDeterministicReceivableCode(item.SourceARecordID)
+		acquirer, nsu, installmentNum, err := domain.ParseDeterministicReceivableCode(item.ReceivableCode)
 		if err != nil {
-			return fmt.Errorf("settle_matched_receivable: failed parsing source_a code %s: %w", item.SourceARecordID, err)
+			return fmt.Errorf("settle_matched_receivable: failed parsing receivable code %s: %w", item.ReceivableCode, err)
 		}
 
 		inst, err := h.repo.FindInstallmentByReceivableCode(ctx, acquirer, nsu, installmentNum)
@@ -91,7 +95,7 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 			return fmt.Errorf("settle_matched_receivable: database query failed: %w", err)
 		}
 		if inst == nil {
-			return fmt.Errorf("settle_matched_receivable: installment not found for code %s", item.SourceARecordID)
+			return fmt.Errorf("settle_matched_receivable: installment not found for code %s", item.ReceivableCode)
 		}
 
 		// Idempotency: skip already reconciled installments
@@ -102,7 +106,7 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 		// A cancelled / charged-back installment no longer has a pending booking to commit, so it cannot be
 		// the source of a deposit. Fail loudly so the match is reviewed instead of posting a wrong entry.
 		if inst.Status == domain.InstallmentStatusCancelled || inst.Status == domain.InstallmentStatusChargeback {
-			return fmt.Errorf("settle_matched_receivable: installment %s is %s and cannot be settled", item.SourceARecordID, inst.Status)
+			return fmt.Errorf("settle_matched_receivable: installment %s is %s and cannot be settled", item.ReceivableCode, inst.Status)
 		}
 
 		acc, err := h.repo.FindReceivablesAccountByID(ctx, inst.ReceivablesAccountID)
@@ -117,7 +121,7 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 		// COMMIT the pending transaction in Midaz (releases on-hold in @acquirer_<name> and credits @receivables)
 		if inst.MidazReceivableTxID != nil && *inst.MidazReceivableTxID != "" {
 			if err := h.midazClient.CommitTransaction(ctx, input.OrganizationID, input.LedgerID, *inst.MidazReceivableTxID); err != nil {
-				return fmt.Errorf("settle_matched_receivable: failed committing pending receivable %s: %w", item.SourceARecordID, err)
+				return fmt.Errorf("settle_matched_receivable: failed committing pending receivable %s: %w", item.ReceivableCode, err)
 			}
 		}
 
@@ -129,9 +133,9 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 		sourceLegs = append(sourceLegs, domain.TransactionSourceLeg{
 			AccountAlias: acc.AccountAlias,
 			Amount:       itemAmount,
-			Description:  fmt.Sprintf("Receivable %s (NSU: %s)", item.SourceARecordID, inst.NSU),
+			Description:  fmt.Sprintf("Receivable %s (NSU: %s)", item.ReceivableCode, inst.NSU),
 			Metadata: map[string]any{
-				"receivable_code":    item.SourceARecordID,
+				"receivable_code":    item.ReceivableCode,
 				"nsu":                inst.NSU,
 				"installment_number": inst.InstallmentNumber,
 				"acquirer":           string(inst.Acquirer),
@@ -200,8 +204,7 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 		DestinationAccountAlias: targetOpenFinanceAccount,
 		Deductions:              deductionLegs,
 		Metadata: map[string]any{
-			"matcher_run_id":          input.MatcherRunID,
-			"match_id":                input.MatchID,
+			"reconciliation_id":       input.ReconciliationID,
 			"bank_tx_id":              input.BankTransactionID,
 			"receivables_count":       len(sourceLegs),
 			"deductions_count":        len(deductionLegs),
@@ -219,7 +222,7 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 	// The settlement is already posted, so every installment is attempted and failures are collected.
 	var followUpErrs []error
 	for _, inst := range resolvedInstallments {
-		if err := h.repo.MarkInstallmentReconciled(ctx, inst.ID, settleTxID, input.MatcherRunID, settlementDate); err != nil {
+		if err := h.repo.MarkInstallmentReconciled(ctx, inst.ID, settleTxID, input.ReconciliationID, settlementDate); err != nil {
 			followUpErrs = append(followUpErrs, fmt.Errorf("mark installment %s as reconciled (settlement tx %s): %w", inst.ID, settleTxID, err))
 		}
 	}

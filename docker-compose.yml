@@ -44,12 +44,8 @@ services:
       - MIDAZ_TRANSACTION_URL=http://host.docker.internal:3001
       - MIDAZ_ORGANIZATION_ID=01948df2-0000-7000-8000-000000000001
       - MIDAZ_LEDGER_ID=01948df2-0000-7000-8000-000000000002
-      - MATCHER_URL=http://host.docker.internal:4018
-      - MATCHER_CONTEXT_SLUG=acquirers-settlement
-      - MATCHER_WEBHOOK_SECRET=${MATCHER_WEBHOOK_SECRET:-}
-      - MATCHER_UPLOAD_WINDOW_DAYS=7
       - OPENFINANCE_PLUGIN_URL=${OPENFINANCE_PLUGIN_URL:-http://host.docker.internal:8085}
-      - INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN (same value as in the Open Finance plugin)}
+      - INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN (same value as in the Open Finance plugin and the Arcv reconciler)}
       - SYNC_INTERVAL_MINUTES=60
       - WORKER_BATCH_LIMIT=500
     depends_on:

@@ -34,7 +34,7 @@ func TestCreateReceivablesAccount(t *testing.T) {
 		WithArgs(
 			account.ID, account.OrganizationID, account.LedgerID, account.MidazAccountID, account.ParentAccountID,
 			nil, account.AccountAlias, nil, nil, account.CheckingAccountAlias,
-			nil, account.Name, account.Status, sqlmock.AnyArg(), sqlmock.AnyArg(),
+			account.Name, account.Status, sqlmock.AnyArg(), sqlmock.AnyArg(),
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
@@ -54,11 +54,11 @@ func TestFindReceivablesAccountByID(t *testing.T) {
 	rows := sqlmock.NewRows([]string{
 		"id", "organization_id", "ledger_id", "midaz_account_id", "parent_account_id",
 		"mother_account_alias", "account_alias", "mdr_revenue_account_alias", "fee_account_alias", "checking_account_alias",
-		"matcher_context_id", "name", "status", "created_at", "updated_at",
+		"name", "status", "created_at", "updated_at",
 	}).AddRow(
 		"acc-001", "org-001", "led-001", "mid-acc-001", nil,
 		nil, "@merchant_alpha_receivables", "@merchant_alpha_receivables_mdr", "@merchant_alpha_receivables_fees", "@merchant_alpha_of_sicredi",
-		nil, "Receivables - Alpha", "ACTIVE", now, now,
+		"Receivables - Alpha", "ACTIVE", now, now,
 	)
 
 	mock.ExpectQuery("SELECT (.+) FROM receivables_accounts WHERE id = \\$1").
@@ -212,10 +212,10 @@ func TestMarkInstallmentReconciled(t *testing.T) {
 
 	settlementDate := time.Now().UTC()
 	mock.ExpectExec("UPDATE receivables_installments SET status = 'RECONCILED'").
-		WithArgs("inst-001", "midaz-settle-tx-001", "matcher-run-001", settlementDate).
+		WithArgs("inst-001", "midaz-settle-tx-001", "reconciliation-001", settlementDate).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
-	err = repo.MarkInstallmentReconciled(context.Background(), "inst-001", "midaz-settle-tx-001", "matcher-run-001", settlementDate)
+	err = repo.MarkInstallmentReconciled(context.Background(), "inst-001", "midaz-settle-tx-001", "reconciliation-001", settlementDate)
 	assert.NoError(t, err)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
@@ -237,14 +237,14 @@ func TestGetReceivablesCalendar(t *testing.T) {
 		"gross_amount", "mdr_fee", "net_amount",
 		"expected_settlement_date", "actual_settlement_date", "status",
 		"midaz_receivable_tx_id", "midaz_settlement_tx_id",
-		"matcher_record_id", "matcher_run_id",
+		"reconciliation_id",
 		"created_at", "updated_at",
 	}).AddRow(
 		"inst-001", "sale-001", "conn-001", "acc-001",
 		"SUMUP", "NSU-987654", 1,
 		decimal.NewFromFloat(100.00), decimal.NewFromFloat(3.00), decimal.NewFromFloat(97.00),
 		expectedDate, nil, status,
-		nil, nil, nil, nil,
+		nil, nil, nil,
 		now, now,
 	)
 

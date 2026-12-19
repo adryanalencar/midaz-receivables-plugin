@@ -17,7 +17,6 @@ type ReceivablesAccount struct {
 	MDRRevenueAccountAlias string    `json:"mdrRevenueAccountAlias,omitempty"` // Subaccount for MDR: "@merchant_alpha_receivables_mdr"
 	FeeAccountAlias        string    `json:"feeAccountAlias,omitempty"`        // Subaccount for tariffs/fees: "@merchant_alpha_receivables_fees"
 	CheckingAccountAlias   string    `json:"checkingAccountAlias"`             // Default checking/openfinance alias
-	MatcherContextID       string    `json:"matcherContextId,omitempty"`       // Dedicated Context ID in Matcher 6 for this tenant
 	Name                   string    `json:"name"`
 	Status                 string    `json:"status"` // "ACTIVE", "INACTIVE"
 	CreatedAt              time.Time `json:"createdAt"`

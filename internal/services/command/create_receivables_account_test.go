@@ -15,7 +15,6 @@ func TestCreateReceivablesAccountHandler_Execute(t *testing.T) {
 	t.Run("Success with Subaccounts and Parent Account Hierarchy", func(t *testing.T) {
 		repo := new(MockRepository)
 		midazClient := new(MockMidazClient)
-		matcherClient := new(MockMatcherClient)
 
 		parentID := "01948df2-mother-0001"
 		receivablesUUID := "01948df2-receivables-0002"
@@ -32,22 +31,17 @@ func TestCreateReceivablesAccountHandler_Execute(t *testing.T) {
 		midazClient.On("CreateAccount", mock.Anything, "org_1", "led_1", "@merchant_a_receivables_fees", "Merchant Alpha - Tariffs & Deductions", "deposit", &receivablesUUID).
 			Return("01948df2-fees-0004", nil)
 
-		// Expect Matcher Context Provisioning
-		matcherClient.On("EnsureContextAndSources", mock.Anything).
-			Return("ctx_merchant_a", "src_a", "src_b", nil)
-
 		repo.On("CreateReceivablesAccount", mock.Anything, mock.MatchedBy(func(acc *domain.ReceivablesAccount) bool {
 			return acc.AccountAlias == "@merchant_a_receivables" &&
 				acc.MDRRevenueAccountAlias == "@merchant_a_receivables_mdr" &&
 				acc.FeeAccountAlias == "@merchant_a_receivables_fees" &&
 				acc.MotherAccountAlias == "@merchant_a" &&
 				acc.ParentAccountID != nil && *acc.ParentAccountID == parentID &&
-				acc.MatcherContextID == "ctx_merchant_a" &&
 				acc.Name == "Merchant Alpha" &&
 				acc.CheckingAccountAlias == "@merchant_a_of_sicredi"
 		})).Return(nil)
 
-		handler := NewCreateReceivablesAccountHandler(repo, midazClient, matcherClient)
+		handler := NewCreateReceivablesAccountHandler(repo, midazClient)
 
 		acc, err := handler.Execute(context.Background(), CreateReceivablesAccountInput{
 			OrganizationID:              "org_1",
@@ -65,14 +59,12 @@ func TestCreateReceivablesAccountHandler_Execute(t *testing.T) {
 		assert.Equal(t, "@merchant_a_receivables_mdr", acc.MDRRevenueAccountAlias)
 		assert.Equal(t, "@merchant_a_receivables_fees", acc.FeeAccountAlias)
 		assert.Equal(t, "@merchant_a_of_sicredi", acc.CheckingAccountAlias)
-		assert.Equal(t, "ctx_merchant_a", acc.MatcherContextID)
 		midazClient.AssertExpectations(t)
-		matcherClient.AssertExpectations(t)
 		repo.AssertExpectations(t)
 	})
 
 	t.Run("Validation Errors", func(t *testing.T) {
-		handler := NewCreateReceivablesAccountHandler(nil, nil, nil)
+		handler := NewCreateReceivablesAccountHandler(nil, nil)
 
 		_, err := handler.Execute(context.Background(), CreateReceivablesAccountInput{})
 		assert.ErrorIs(t, err, ErrEmptyAccountAlias)
