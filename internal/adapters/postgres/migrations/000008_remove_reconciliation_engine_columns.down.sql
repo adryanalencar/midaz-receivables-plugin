@@ -1,4 +1,4 @@
--- 000005_remove_reconciliation_engine_columns.down.sql
+-- 000008_remove_reconciliation_engine_columns.down.sql
 
 ALTER TABLE receivables_installments
 RENAME COLUMN reconciliation_id TO matcher_run_id;

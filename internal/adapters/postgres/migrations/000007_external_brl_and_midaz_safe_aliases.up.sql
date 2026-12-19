@@ -1,4 +1,4 @@
--- 000005_external_brl_and_midaz_safe_aliases.up.sql
+-- 000007_external_brl_and_midaz_safe_aliases.up.sql
 -- Every external counterpart is now Midaz's single auto-created @external/BRL account,
 -- so the per-account external alias is no longer stored.
 ALTER TABLE receivables_accounts
