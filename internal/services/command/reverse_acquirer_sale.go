@@ -156,14 +156,14 @@ func (h *ReverseAcquirerSaleHandler) Execute(ctx context.Context, input ReverseA
 // undoReceivableBooking removes the D+0 booking of an unsettled installment from Midaz. Every step is
 // idempotent, so a failed call can simply be retried.
 func (h *ReverseAcquirerSaleHandler) undoReceivableBooking(ctx context.Context, input ReverseAcquirerSaleInput, acc *domain.ReceivablesAccount, inst domain.Installment) error {
-	// 1. REC-*: @acquirer/<name> -> receivables + mdr (pending). Cancel releases the hold back to @acquirer.
+	// 1. REC-*: @acquirer_<name> -> receivables + mdr (pending). Cancel releases the hold back to @acquirer.
 	if inst.MidazReceivableTxID != nil && *inst.MidazReceivableTxID != "" {
 		if err := h.cancelOrRevert(ctx, input, *inst.MidazReceivableTxID); err != nil {
 			return fmt.Errorf("reverse_acquirer_sale: failed undoing receivable booking of installment %d: %w", inst.InstallmentNumber, err)
 		}
 	}
 
-	// 2. FUND-*: @external -> @acquirer/<name> (committed). Revert it so the acquirer account goes back to zero.
+	// 2. FUND-*: @external/BRL -> @acquirer_<name> (committed). Revert it so the acquirer account goes back to zero.
 	if inst.MidazFundingTxID != nil && *inst.MidazFundingTxID != "" {
 		_, err := h.midazClient.RevertTransaction(ctx, input.OrganizationID, input.LedgerID, *inst.MidazFundingTxID)
 		if err != nil && !errors.Is(err, domain.ErrMidazTransactionAlreadyReverted) {
@@ -180,9 +180,10 @@ func (h *ReverseAcquirerSaleHandler) undoReceivableBooking(ctx context.Context, 
 		Code:                    fmt.Sprintf("UNFUND-%s-%s-%d", inst.Acquirer, inst.NSU, inst.InstallmentNumber),
 		Amount:                  inst.GrossAmount,
 		SourceAccountAlias:      domain.AcquirerInternalAccountAlias(inst.Acquirer),
-		DestinationAccountAlias: h.clearingAlias(acc),
+		DestinationAccountAlias: domain.ExternalBRLAccountAlias,
 		Pending:                 false,
 		Metadata: map[string]any{
+			"origin":             "acquirer",
 			"acquirer":           string(inst.Acquirer),
 			"nsu":                inst.NSU,
 			"installment_number": inst.InstallmentNumber,
@@ -215,17 +216,6 @@ func (h *ReverseAcquirerSaleHandler) cancelOrRevert(ctx context.Context, input R
 	}
 
 	return err
-}
-
-// clearingAlias resolves the external counterpart exactly like IngestAcquirerSale does for FUND-*.
-func (h *ReverseAcquirerSaleHandler) clearingAlias(acc *domain.ReceivablesAccount) string {
-	if acc != nil && acc.ExternalAccountAlias != "" {
-		return acc.ExternalAccountAlias
-	}
-	if h.cfg != nil && h.cfg.MidazClearingAccountAlias != "" {
-		return h.cfg.MidazClearingAccountAlias
-	}
-	return domain.UniversalFiatClearingAccount
 }
 
 func isSettled(inst domain.Installment) bool {

@@ -17,9 +17,9 @@ func TestCreateReceivablesAccount_PropagatesSubaccountErrors(t *testing.T) {
 	repo := new(MockRepository)
 	midazClient := new(MockMidazClient)
 
-	midazClient.On("CreateAccount", mock.Anything, "org_1", "led_1", "@merchant_b/receivables", "Merchant B", "creditCard", mock.Anything).
+	midazClient.On("CreateAccount", mock.Anything, "org_1", "led_1", "@merchant_b_receivables", "Merchant B", "creditCard", mock.Anything).
 		Return("rec-uuid", nil)
-	midazClient.On("CreateAccount", mock.Anything, "org_1", "led_1", "@merchant_b/receivables/mdr_revenue", mock.Anything, "revenue", mock.Anything).
+	midazClient.On("CreateAccount", mock.Anything, "org_1", "led_1", "@merchant_b_receivables_mdr", mock.Anything, "revenue", mock.Anything).
 		Return("", errors.New("midaz down"))
 
 	handler := NewCreateReceivablesAccountHandler(repo, midazClient, nil)
@@ -32,7 +32,7 @@ func TestCreateReceivablesAccount_PropagatesSubaccountErrors(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Nil(t, acc)
-	assert.Contains(t, err.Error(), "mdr_revenue")
+	assert.Contains(t, err.Error(), "MDR revenue")
 	repo.AssertNotCalled(t, "CreateReceivablesAccount", mock.Anything, mock.Anything)
 }
 

@@ -34,7 +34,6 @@ export default function AccountsView() {
   const [accountAlias, setAccountAlias] = useState('');
   const [checkingAlias, setCheckingAlias] = useState('');
   const [accountName, setAccountName] = useState('');
-  const [clearingAlias, setClearingAlias] = useState('SumUp Pagamentos');
 
   const loadAccounts = async () => {
     const data = await receivablesApi.getAccounts();
@@ -50,8 +49,7 @@ export default function AccountsView() {
     await receivablesApi.createAccount({
       account_alias: accountAlias,
       checking_account_alias: checkingAlias,
-      name: accountName || accountAlias,
-      clearing_account_alias: clearingAlias
+      name: accountName || accountAlias
     });
     setOpenModal(false);
     setAccountAlias('');
@@ -242,9 +240,10 @@ export default function AccountsView() {
 
             <TextField
               label="Código Interno da Carteira"
-              placeholder="Ex: filial_centro_recebiveis"
+              placeholder="Ex: filial_centro"
+              helperText="Apenas letras, números, _ e - (máx. 82). A carteira será criada como @<código>_receivables."
               value={accountAlias}
-              onChange={(e) => setAccountAlias(e.target.value)}
+              onChange={(e) => setAccountAlias(e.target.value.replace(/[\s/]+/g, '_').replace(/[^a-zA-Z0-9:_-]/g, '').slice(0, 82))}
               fullWidth
               size="small"
             />

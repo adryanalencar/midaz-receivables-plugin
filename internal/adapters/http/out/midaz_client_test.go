@@ -49,27 +49,7 @@ func TestMidazClient_CheckAccountExists(t *testing.T) {
 	})
 }
 
-func TestMidazClient_EnsureClearingAccount(t *testing.T) {
-	t.Run("Universal External Clearing Already exists", func(t *testing.T) {
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodGet {
-				w.WriteHeader(http.StatusOK)
-				return
-			}
-			t.Fatalf("unexpected call: %s %s", r.Method, r.URL.Path)
-		}))
-		defer ts.Close()
-
-		cfg := &bootstrap.Config{
-			MidazOnboardingURL: ts.URL,
-		}
-		client := NewMidazClient(cfg, ts.Client())
-
-		alias, err := client.EnsureClearingAccount(context.Background(), "org_1", "led_1", domain.AcquirerSumUp)
-		require.NoError(t, err)
-		assert.Equal(t, domain.UniversalFiatClearingAccount, alias)
-	})
-
+func TestMidazClient_EnsureAcquirerInternalAccount(t *testing.T) {
 	t.Run("Acquirer Internal Liquidity Account Creation", func(t *testing.T) {
 		step := 0
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +73,7 @@ func TestMidazClient_EnsureClearingAccount(t *testing.T) {
 
 		alias, err := client.EnsureAcquirerInternalAccount(context.Background(), "org_1", "led_1", domain.AcquirerSumUp)
 		require.NoError(t, err)
-		assert.Equal(t, "@acquirer/sumup", alias)
+		assert.Equal(t, "@acquirer_sumup", alias)
 	})
 }
 
@@ -117,8 +97,8 @@ func TestMidazClient_PostTransaction(t *testing.T) {
 			Code:                     "SETTLE-123",
 			Amount:                   decimal.NewFromFloat(100.00),
 			AssetCode:                "BRL",
-			SourceAccountAlias:       "@merchant/receivables",
-			DestinationAccountAlias:  "@merchant/checking",
+			SourceAccountAlias:       "@merchant_receivables",
+			DestinationAccountAlias:  "@merchant_checking",
 		}
 
 		code, err := client.PostTransaction(context.Background(), "org_1", "led_1", tx)
@@ -143,9 +123,9 @@ func TestMidazClient_PostTransaction(t *testing.T) {
 			Code:                     "REC-SUMUP-101-1",
 			Amount:                   decimal.NewFromFloat(100.00),
 			FeeAmount:                decimal.NewFromFloat(3.00),
-			FeeAccountAlias:          "@merchant/receivables/mdr_revenue",
-			SourceAccountAlias:       "@external/acquirer_sumup",
-			DestinationAccountAlias:  "@merchant/receivables",
+			FeeAccountAlias:          "@merchant_receivables_mdr",
+			SourceAccountAlias:       "@external/BRL",
+			DestinationAccountAlias:  "@merchant_receivables",
 		}
 
 		code, err := client.PostTransaction(context.Background(), "org_1", "led_1", tx)
