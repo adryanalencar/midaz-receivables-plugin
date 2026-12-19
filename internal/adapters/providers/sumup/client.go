@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
@@ -69,57 +72,95 @@ func (a *Adapter) ValidateCredentials(ctx context.Context, creds *domain.Connect
 	return nil
 }
 
-// FetchSales retrieves historical card sales from SumUp.
+// maxHistoryPages bounds how many pages a single FetchSales call follows, so a
+// malformed "next" link can never loop forever.
+const maxHistoryPages = 1000
+
+// FetchSales retrieves card sales from SumUp inside [filter.StartDate, filter.EndDate),
+// following the history "next" links until every page of the window has been read.
+// filter.Limit is the page size.
 func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCredentials, filter domain.SalesFilter) ([]domain.Sale, error) {
 	if creds.APIKey == "" {
 		return nil, ErrMissingAPIKey
 	}
 
-	endpoint := fmt.Sprintf("%s/v0.1/me/transactions/history?order=desc&limit=%d", a.baseURL, filter.Limit)
+	pageSize := filter.Limit
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 100
+	}
+
+	query := url.Values{}
+	query.Set("order", "ascending")
+	query.Set("limit", strconv.Itoa(pageSize))
 	if !filter.StartDate.IsZero() {
-		endpoint += "&start_date=" + filter.StartDate.Format("2006-01-02")
+		query.Set("oldest_time", filter.StartDate.UTC().Format(time.RFC3339))
 	}
 	if !filter.EndDate.IsZero() {
-		endpoint += "&end_date=" + filter.EndDate.Format("2006-01-02")
+		query.Set("newest_time", filter.EndDate.UTC().Format(time.RFC3339))
 	}
+	rawQuery := query.Encode()
+
+	sales := make([]domain.Sale, 0)
+	for page := 1; ; page++ {
+		if page > maxHistoryPages {
+			return nil, fmt.Errorf("sumup: transaction history exceeded %d pages; narrow the sync window", maxHistoryPages)
+		}
+
+		hist, err := a.fetchHistoryPage(ctx, creds.APIKey, rawQuery)
+		if err != nil {
+			return nil, fmt.Errorf("sumup: page %d: %w", page, err)
+		}
+
+		for i := range hist.Items {
+			item := &hist.Items[i]
+			if item.Status != "SUCCESSFUL" {
+				continue
+			}
+			sale, err := NormalizeSale(item, "", "")
+			if err != nil {
+				return nil, fmt.Errorf("sumup: failed to normalize transaction %s: %w", item.ID, err)
+			}
+			sales = append(sales, *sale)
+		}
+
+		next := hist.nextQuery()
+		if next == "" || len(hist.Items) == 0 {
+			break
+		}
+		rawQuery = strings.TrimPrefix(next, "?")
+	}
+
+	return sales, nil
+}
+
+func (a *Adapter) fetchHistoryPage(ctx context.Context, apiKey, rawQuery string) (*SumUpHistoryResponse, error) {
+	endpoint := fmt.Sprintf("%s/v0.1/me/transactions/history?%s", a.baseURL, rawQuery)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, fmt.Errorf("sumup: failed to create fetch sales request: %w", err)
+		return nil, fmt.Errorf("failed to create fetch sales request: %w", err)
 	}
 
-	req.Header.Set("Authorization", "Bearer "+creds.APIKey)
+	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("sumup: fetch sales request failed: %w", err)
+		return nil, fmt.Errorf("fetch sales request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("sumup: fetch sales returned HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("fetch sales returned HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
 	var hist SumUpHistoryResponse
 	if err := json.NewDecoder(resp.Body).Decode(&hist); err != nil {
-		return nil, fmt.Errorf("sumup: failed to decode sales response: %w", err)
+		return nil, fmt.Errorf("failed to decode sales response: %w", err)
 	}
 
-	sales := make([]domain.Sale, 0, len(hist.Items))
-	for _, item := range hist.Items {
-		if item.Status != "SUCCESSFUL" {
-			continue
-		}
-		sale, err := NormalizeSale(&item, "", "")
-		if err != nil {
-			continue
-		}
-		sales = append(sales, *sale)
-	}
-
-	return sales, nil
+	return &hist, nil
 }
 
 // FetchPayoutSchedule retrieves scheduled bank payouts from SumUp.
