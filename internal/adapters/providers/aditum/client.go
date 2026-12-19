@@ -19,7 +19,7 @@ import (
 var (
 	ErrMissingMerchantCode = errors.New("aditum: merchant_code or merchant_id is required in credentials")
 	ErrMissingMerchantToken = errors.New("aditum: token or api_key (merchant_token) is required in credentials")
-	ErrInvalidWebhookAuth   = errors.New("aditum: invalid webhook authorization header")
+	ErrInvalidWebhookAuth   = fmt.Errorf("aditum: invalid webhook authorization header: %w", domain.ErrWebhookUnauthorized)
 )
 
 type Adapter struct {
@@ -262,13 +262,13 @@ func (a *Adapter) ParseWebhook(ctx context.Context, creds *domain.ConnectionCred
 		}
 	}
 
-	if expectedToken != "" || webhookSecret != "" {
-		if authHeader != "" {
-			valid := a.validateWebhookAuth(authHeader, expectedToken, webhookSecret)
-			if !valid {
-				return nil, ErrInvalidWebhookAuth
-			}
-		}
+	// Fail closed: a connection must have a token or webhook secret, and every
+	// request must present a matching Authorization header.
+	if expectedToken == "" && webhookSecret == "" {
+		return nil, ErrInvalidWebhookAuth
+	}
+	if authHeader == "" || !a.validateWebhookAuth(authHeader, expectedToken, webhookSecret) {
+		return nil, ErrInvalidWebhookAuth
 	}
 
 	sale, err := NormalizeWebhook(body, "", "")

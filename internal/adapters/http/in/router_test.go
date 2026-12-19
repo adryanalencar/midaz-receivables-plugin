@@ -226,9 +226,11 @@ func TestRouter_AccountEndpoints(t *testing.T) {
 }
 
 func TestRouter_MatcherWebhookEndpoint(t *testing.T) {
+	const secret = "matcher-webhook-secret-0123456789abcdef"
 	cfg := &bootstrap.Config{
-		MidazOrganizationID: "org_1",
-		MidazLedgerID:       "led_1",
+		MidazOrganizationID:  "org_1",
+		MidazLedgerID:        "led_1",
+		MatcherWebhookSecret: secret,
 	}
 
 	repo := new(MockRepo)
@@ -247,10 +249,31 @@ func TestRouter_MatcherWebhookEndpoint(t *testing.T) {
 	}
 	body, _ := json.Marshal(payload)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/webhooks/matcher", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
+	send := func(secretHeader string) int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/webhooks/matcher", bytes.NewBuffer(body))
+		req.Header.Set("Content-Type", "application/json")
+		if secretHeader != "" {
+			req.Header.Set("X-Webhook-Secret", secretHeader)
+		}
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		return resp.StatusCode
+	}
 
+	assert.Equal(t, http.StatusOK, send(secret))
+	assert.Equal(t, http.StatusUnauthorized, send(""))
+	assert.Equal(t, http.StatusUnauthorized, send("wrong"))
+}
+
+func TestRouter_MatcherWebhookDisabledWithoutSecret(t *testing.T) {
+	cfg := &bootstrap.Config{MidazOrganizationID: "org_1", MidazLedgerID: "led_1"}
+	repo := new(MockRepo)
+	app := NewRouter(NewManifestHandler(cfg), NewAccountHandler(cfg, repo, nil, nil, nil),
+		NewConnectionHandler(cfg, repo, nil, nil, nil, nil), NewMatcherWebhookHandler(cfg, nil), nil)
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/webhooks/matcher", bytes.NewBufferString(`{}`))
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }

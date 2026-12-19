@@ -2,6 +2,9 @@ package sumup
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -129,9 +132,36 @@ func TestSumUpAdapter_ParseWebhook(t *testing.T) {
 		"status": "SUCCESSFUL"
 	}`)
 
-	event, err := adapter.ParseWebhook(context.Background(), &domain.ConnectionCredentials{}, nil, payload)
-	require.NoError(t, err)
-	assert.Equal(t, "SALE_CREATED", event.Type)
-	require.NotNil(t, event.Sale)
-	assert.Equal(t, "NSU_HOOK_1", event.Sale.NSU)
+	creds := &domain.ConnectionCredentials{WebhookSecret: "whsec_sumup_test"}
+	mac := hmac.New(sha256.New, []byte(creds.WebhookSecret))
+	mac.Write(payload)
+	validSig := hex.EncodeToString(mac.Sum(nil))
+
+	t.Run("valid signature", func(t *testing.T) {
+		event, err := adapter.ParseWebhook(context.Background(), creds, map[string]string{"X-Payload-Signature": validSig}, payload)
+		require.NoError(t, err)
+		assert.Equal(t, "SALE_CREATED", event.Type)
+		require.NotNil(t, event.Sale)
+		assert.Equal(t, "NSU_HOOK_1", event.Sale.NSU)
+	})
+
+	t.Run("missing signature", func(t *testing.T) {
+		_, err := adapter.ParseWebhook(context.Background(), creds, nil, payload)
+		assert.ErrorIs(t, err, domain.ErrWebhookUnauthorized)
+	})
+
+	t.Run("wrong signature", func(t *testing.T) {
+		_, err := adapter.ParseWebhook(context.Background(), creds, map[string]string{"x-payload-signature": hex.EncodeToString(make([]byte, 32))}, payload)
+		assert.ErrorIs(t, err, domain.ErrWebhookUnauthorized)
+	})
+
+	t.Run("tampered body", func(t *testing.T) {
+		_, err := adapter.ParseWebhook(context.Background(), creds, map[string]string{"X-Payload-Signature": validSig}, append(payload, ' '))
+		assert.ErrorIs(t, err, domain.ErrWebhookUnauthorized)
+	})
+
+	t.Run("connection without webhook secret is rejected", func(t *testing.T) {
+		_, err := adapter.ParseWebhook(context.Background(), &domain.ConnectionCredentials{}, map[string]string{"X-Payload-Signature": validSig}, payload)
+		assert.ErrorIs(t, err, domain.ErrWebhookUnauthorized)
+	})
 }

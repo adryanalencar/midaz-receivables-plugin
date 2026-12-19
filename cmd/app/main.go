@@ -34,7 +34,7 @@ func main() {
 
 	// 4. Validate Configuration
 	if err := cfg.Validate(); err != nil {
-		logger.Warnf("Configuration validation warning: %v", err)
+		logger.Fatalf("Invalid configuration: %v", err)
 	}
 
 	// 5. Initialize PostgreSQL Database, Run Migrations & Setup Repository

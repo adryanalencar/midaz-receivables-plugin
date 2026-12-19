@@ -7,7 +7,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: midaz
-      POSTGRES_PASSWORD: midaz
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
       POSTGRES_DB: plugin_receivables
     ports:
       - "5434:5432"
@@ -31,11 +31,12 @@ services:
       - ENV_NAME=development
       - SERVER_ADDRESS=0.0.0.0:8082
       - PLUGIN_HOST=http://localhost:8082
-      - CREDENTIALS_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      # Secrets have no defaults: export them (or put them in .env) before `docker compose up`.
+      - CREDENTIALS_ENCRYPTION_KEY=${CREDENTIALS_ENCRYPTION_KEY:?set CREDENTIALS_ENCRYPTION_KEY (openssl rand -hex 32)}
       - DB_HOST=receivables-postgres
       - DB_PORT=5432
       - DB_USER=midaz
-      - DB_PASSWORD=midaz
+      - DB_PASSWORD=${DB_PASSWORD:?set DB_PASSWORD}
       - DB_NAME=plugin_receivables
       - DB_SSLMODE=disable
       - DB_AUTO_MIGRATE=true
@@ -45,8 +46,10 @@ services:
       - MIDAZ_LEDGER_ID=01948df2-0000-7000-8000-000000000002
       - MATCHER_URL=http://host.docker.internal:4018
       - MATCHER_CONTEXT_SLUG=acquirers-settlement
-      - MATCHER_WEBHOOK_SECRET=secret_matcher_local_123
+      - MATCHER_WEBHOOK_SECRET=${MATCHER_WEBHOOK_SECRET:-}
       - MATCHER_UPLOAD_WINDOW_DAYS=7
+      - OPENFINANCE_PLUGIN_URL=${OPENFINANCE_PLUGIN_URL:-http://host.docker.internal:8085}
+      - INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN (same value as in the Open Finance plugin)}
       - SYNC_INTERVAL_MINUTES=60
       - WORKER_BATCH_LIMIT=500
     depends_on:

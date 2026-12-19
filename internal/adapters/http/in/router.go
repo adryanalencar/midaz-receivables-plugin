@@ -65,8 +65,13 @@ func NewRouter(
 
 	// Webhook endpoints
 	webhooks := v1.Group("/webhooks")
-	if matcherWebhookHandler != nil {
-		webhooks.Post("/matcher", matcherWebhookHandler.HandleMatcherWebhook)
+	// The Matcher webhook moves money (settles receivables), so it is only exposed
+	// when MATCHER_WEBHOOK_SECRET is configured and every call must present it.
+	if matcherWebhookHandler != nil && matcherWebhookHandler.cfg != nil && matcherWebhookHandler.cfg.MatcherWebhookSecret != "" {
+		webhooks.Post("/matcher",
+			RequireSharedSecret("X-Webhook-Secret", matcherWebhookHandler.cfg.MatcherWebhookSecret),
+			matcherWebhookHandler.HandleMatcherWebhook,
+		)
 	}
 	if acquirerWebhookHandler != nil {
 		webhooks.Post("/sumup/:connection_id", acquirerWebhookHandler.HandleSumUpWebhook)

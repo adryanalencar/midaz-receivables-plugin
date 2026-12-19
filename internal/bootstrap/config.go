@@ -7,6 +7,9 @@ import (
 
 const ApplicationName = "midaz-plugin-receivables"
 
+// MinSecretLength is the minimum length accepted for shared secrets loaded from env.
+const MinSecretLength = 32
+
 // Config encapsulates all environment configurations for the Receivables Plugin.
 type Config struct {
 	EnvName       string `env:"ENV_NAME" default:"development"`
@@ -23,7 +26,7 @@ type Config struct {
 	DBHost        string `env:"DB_HOST" default:"localhost"`
 	DBPort        string `env:"DB_PORT" default:"5432"`
 	DBUser        string `env:"DB_USER" default:"midaz"`
-	DBPassword    string `env:"DB_PASSWORD" default:"midaz"`
+	DBPassword    string `env:"DB_PASSWORD"` // required unless DATABASE_URL/DB_URI is set; no default
 	DBName        string `env:"DB_NAME" default:"plugin_receivables"`
 	DBSSLMode     string `env:"DB_SSLMODE" default:"disable"`
 	DBAutoMigrate bool   `env:"DB_AUTO_MIGRATE" default:"true"`
@@ -39,11 +42,14 @@ type Config struct {
 	// Matcher 6 Reconciliation Settings (:4018)
 	MatcherURL              string `env:"MATCHER_URL" default:"http://localhost:4018"`
 	MatcherContextSlug      string `env:"MATCHER_CONTEXT_SLUG" default:"acquirers-settlement"`
-	MatcherWebhookSecret    string `env:"MATCHER_WEBHOOK_SECRET" default:"secret_matcher_local_123"`
+	MatcherWebhookSecret    string `env:"MATCHER_WEBHOOK_SECRET"` // no default: the Matcher webhook route is disabled when unset
 	MatcherUploadWindowDays int    `env:"MATCHER_UPLOAD_WINDOW_DAYS" default:"7"`
 
 	// Inter-Plugin Integration (Open Finance Plugin :8085)
 	OpenFinancePluginURL string `env:"OPENFINANCE_PLUGIN_URL" default:"http://localhost:8085"`
+	// Shared secret sent as "Authorization: Bearer <token>" on calls to the Open Finance
+	// plugin's /v1/internal/* routes. Must match INTERNAL_API_TOKEN there. No default.
+	InternalAPIToken string `env:"INTERNAL_API_TOKEN"`
 
 	// Worker Schedule Settings
 	SyncIntervalMinutes int `env:"SYNC_INTERVAL_MINUTES" default:"60"`
@@ -73,6 +79,15 @@ func (c *Config) Validate() error {
 	}
 	if strings.TrimSpace(c.MidazLedgerID) == "" {
 		return fmt.Errorf("config: MIDAZ_LEDGER_ID is required")
+	}
+	if strings.TrimSpace(c.DatabaseURL) == "" && strings.TrimSpace(c.DBURI) == "" && c.DBPassword == "" {
+		return fmt.Errorf("config: DB_PASSWORD is required when DATABASE_URL/DB_URI is not set")
+	}
+	if strings.TrimSpace(c.OpenFinancePluginURL) != "" && len(c.InternalAPIToken) < MinSecretLength {
+		return fmt.Errorf("config: INTERNAL_API_TOKEN must be set (at least %d characters) when OPENFINANCE_PLUGIN_URL is set", MinSecretLength)
+	}
+	if c.MatcherWebhookSecret != "" && len(c.MatcherWebhookSecret) < MinSecretLength {
+		return fmt.Errorf("config: MATCHER_WEBHOOK_SECRET must be at least %d characters", MinSecretLength)
 	}
 	return nil
 }
