@@ -2,12 +2,18 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
 )
+
+// ErrWebhookUnauthorized is returned by an adapter when an inbound webhook does
+// not carry a valid signature/credential for its connection. Handlers must map
+// it to HTTP 401 and never process the payload.
+var ErrWebhookUnauthorized = errors.New("webhook: missing or invalid signature")
 
 type AcquirerType string
 

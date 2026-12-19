@@ -43,6 +43,9 @@ func TestConfig_Validate(t *testing.T) {
 			CredentialsEncryptionKey: "12345678901234567890123456789012",
 			MidazOrganizationID:      "01948df2-0000-7000-8000-000000000001",
 			MidazLedgerID:            "01948df2-0000-7000-8000-000000000002",
+			DBPassword:               "db-pass",
+			OpenFinancePluginURL:     "http://localhost:8085",
+			InternalAPIToken:         "0123456789abcdef0123456789abcdef",
 		}
 		assert.NoError(t, cfg.Validate())
 	})
@@ -52,6 +55,9 @@ func TestConfig_Validate(t *testing.T) {
 			CredentialsEncryptionKey: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			MidazOrganizationID:      "01948df2-0000-7000-8000-000000000001",
 			MidazLedgerID:            "01948df2-0000-7000-8000-000000000002",
+			DBPassword:               "db-pass",
+			OpenFinancePluginURL:     "http://localhost:8085",
+			InternalAPIToken:         "0123456789abcdef0123456789abcdef",
 		}
 		assert.NoError(t, cfg.Validate())
 	})
@@ -80,6 +86,39 @@ func TestConfig_Validate(t *testing.T) {
 			MidazOrganizationID:      "01948df2-0000-7000-8000-000000000001",
 			MidazLedgerID:            "",
 		}
+		assert.Error(t, cfg.Validate())
+	})
+
+	base := func() Config {
+		return Config{
+			CredentialsEncryptionKey: "12345678901234567890123456789012",
+			MidazOrganizationID:      "01948df2-0000-7000-8000-000000000001",
+			MidazLedgerID:            "01948df2-0000-7000-8000-000000000002",
+			DBPassword:               "db-pass",
+			OpenFinancePluginURL:     "http://localhost:8085",
+			InternalAPIToken:         "0123456789abcdef0123456789abcdef",
+		}
+	}
+
+	t.Run("Missing DB_PASSWORD fails without DATABASE_URL", func(t *testing.T) {
+		cfg := base()
+		cfg.DBPassword = ""
+		assert.Error(t, cfg.Validate())
+		cfg.DatabaseURL = "postgres://u:p@db:5432/x"
+		assert.NoError(t, cfg.Validate())
+	})
+
+	t.Run("Missing or short INTERNAL_API_TOKEN fails", func(t *testing.T) {
+		cfg := base()
+		cfg.InternalAPIToken = ""
+		assert.Error(t, cfg.Validate())
+		cfg.InternalAPIToken = "short"
+		assert.Error(t, cfg.Validate())
+	})
+
+	t.Run("Short MATCHER_WEBHOOK_SECRET fails", func(t *testing.T) {
+		cfg := base()
+		cfg.MatcherWebhookSecret = "secret_matcher_local_123"
 		assert.Error(t, cfg.Validate())
 	})
 }

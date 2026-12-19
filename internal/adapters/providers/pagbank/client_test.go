@@ -2,6 +2,8 @@ package pagbank
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -125,9 +127,31 @@ func TestPagBankAdapter_ParseWebhook(t *testing.T) {
 		"payment_response": { "reference": "NSU_HOOK_PAG" }
 	}`)
 
-	event, err := adapter.ParseWebhook(context.Background(), &domain.ConnectionCredentials{}, nil, payload)
-	require.NoError(t, err)
-	assert.Equal(t, "SALE_CREATED", event.Type)
-	require.NotNil(t, event.Sale)
-	assert.Equal(t, "NSU_HOOK_PAG", event.Sale.NSU)
+	creds := &domain.ConnectionCredentials{Token: "pagbank-account-token"}
+	sum := sha256.Sum256(append([]byte(creds.Token+"-"), payload...))
+	validSig := hex.EncodeToString(sum[:])
+
+	t.Run("valid authenticity token", func(t *testing.T) {
+		event, err := adapter.ParseWebhook(context.Background(), creds, map[string]string{"X-Authenticity-Token": validSig}, payload)
+		require.NoError(t, err)
+		assert.Equal(t, "SALE_CREATED", event.Type)
+		require.NotNil(t, event.Sale)
+		assert.Equal(t, "NSU_HOOK_PAG", event.Sale.NSU)
+	})
+
+	t.Run("missing authenticity token", func(t *testing.T) {
+		_, err := adapter.ParseWebhook(context.Background(), creds, nil, payload)
+		assert.ErrorIs(t, err, domain.ErrWebhookUnauthorized)
+	})
+
+	t.Run("token from another account", func(t *testing.T) {
+		other := sha256.Sum256(append([]byte("other-token-"), payload...))
+		_, err := adapter.ParseWebhook(context.Background(), creds, map[string]string{"x-authenticity-token": hex.EncodeToString(other[:])}, payload)
+		assert.ErrorIs(t, err, domain.ErrWebhookUnauthorized)
+	})
+
+	t.Run("connection without token is rejected", func(t *testing.T) {
+		_, err := adapter.ParseWebhook(context.Background(), &domain.ConnectionCredentials{}, map[string]string{"X-Authenticity-Token": validSig}, payload)
+		assert.ErrorIs(t, err, domain.ErrWebhookUnauthorized)
+	})
 }
