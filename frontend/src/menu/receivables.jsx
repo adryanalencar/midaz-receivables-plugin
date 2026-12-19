@@ -18,7 +18,7 @@ const receivablesMenu = {
       icon: 'IconCreditCard'
     },
     {
-      id: 'matcher-reconciliation',
+      id: 'receivables-reconciliation',
       title: 'Conciliação Bancária',
       type: 'item',
       url: '/receivables/reconciliation',
