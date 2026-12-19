@@ -27,7 +27,7 @@ type SettleMatchedReceivableInput struct {
 	MatchID                  string                    `json:"matchId"`
 	MatcherRunID             string                    `json:"matcherRunId"`
 	BankTransactionID        string                    `json:"bankTransactionId"`        // e.g. "OFP-SICREDI-998877"
-	TargetOpenFinanceAccount string                    `json:"targetOpenFinanceAccount"` // e.g. "@contadomeucliente/openfinance"
+	TargetOpenFinanceAccount string                    `json:"targetOpenFinanceAccount"` // e.g. "@contadomeucliente_of_sicredi"
 	TotalDepositAmount       decimal.Decimal           `json:"totalDepositAmount"`       // Net amount deposited in bank
 	SettlementDate           time.Time                 `json:"settlementDate"`
 	Items                    []MatchedReceivableItem   `json:"items"`
@@ -102,7 +102,7 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 		}
 		parentAccount = acc
 
-		// COMMIT the pending transaction in Midaz (releases on-hold in @acquirer/<name> and credits @receivables)
+		// COMMIT the pending transaction in Midaz (releases on-hold in @acquirer_<name> and credits @receivables)
 		if inst.MidazReceivableTxID != nil && *inst.MidazReceivableTxID != "" {
 			if err := h.midazClient.CommitTransaction(ctx, input.OrganizationID, input.LedgerID, *inst.MidazReceivableTxID); err != nil {
 				return fmt.Errorf("settle_matched_receivable: failed committing pending receivable %s: %w", item.SourceARecordID, err)
@@ -152,7 +152,7 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 	if parentAccount != nil {
 		feeAccountAlias = parentAccount.FeeAccountAlias
 		if feeAccountAlias == "" && parentAccount.AccountAlias != "" {
-			feeAccountAlias = parentAccount.AccountAlias + "/fees"
+			feeAccountAlias = domain.FeeAccountAlias(parentAccount.AccountAlias)
 		}
 	}
 
@@ -176,7 +176,7 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 		}
 	}
 
-	// 2. Post atomic N:M transfer: N sources (@XPTO/receivables) -> Bank Account + Fee Subaccounts
+	// 2. Post atomic N:M transfer: N sources (@XPTO_receivables) -> Bank Account + Fee Subaccounts
 	settlePayload := &domain.MultiSourceTransactionPayload{
 		ChartOfAccountsGroupName: "OPEN_FINANCE_SYNC",
 		Description: fmt.Sprintf("Open Finance Deposit %s (Conciliated with %d Receivables)",

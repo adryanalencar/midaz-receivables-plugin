@@ -86,9 +86,6 @@ type MockMidazClient struct {
 	mock.Mock
 }
 
-func (m *MockMidazClient) EnsureClearingAccount(ctx context.Context, organizationID, ledgerID string, acquirer domain.AcquirerType) (string, error) {
-	return "", nil
-}
 func (m *MockMidazClient) EnsureAcquirerInternalAccount(ctx context.Context, organizationID, ledgerID string, acquirer domain.AcquirerType) (string, error) {
 	return "", nil
 }
@@ -106,13 +103,6 @@ func (m *MockMidazClient) CommitTransaction(ctx context.Context, organizationID,
 }
 func (m *MockMidazClient) PostMultiSourceTransaction(ctx context.Context, organizationID, ledgerID string, tx *domain.MultiSourceTransactionPayload) (string, error) {
 	return "", nil
-}
-func (m *MockMidazClient) ListExternalAccounts(ctx context.Context, organizationID, ledgerID string) ([]domain.ExternalAccount, error) {
-	args := m.Called(ctx, organizationID, ledgerID)
-	if args.Get(0) == nil {
-		return nil, args.Error(1)
-	}
-	return args.Get(0).([]domain.ExternalAccount), args.Error(1)
 }
 
 func TestRouter_HealthAndManifest(t *testing.T) {
@@ -169,27 +159,11 @@ func TestRouter_AccountEndpoints(t *testing.T) {
 
 	app := NewRouter(manifestHandler, accountHandler, connectionHandler, nil, nil)
 
-	t.Run("GET /v1/external-accounts", func(t *testing.T) {
-		midazClient.On("ListExternalAccounts", mock.Anything, "org_1", "led_1").
-			Return([]domain.ExternalAccount{
-				{ID: "ext_1", Alias: "@external/BRL:universal", Name: "Universal Fiat Clearing", AssetCode: "BRL", Type: "external"},
-				{ID: "ext_2", Alias: "@external/BRL:custom", Name: "Custom Clearing", AssetCode: "BRL", Type: "external"},
-			}, nil)
-
+	t.Run("GET /v1/external-accounts is not exposed (Midaz owns @external/BRL)", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/v1/external-accounts", nil)
 		resp, err := app.Test(req)
 		require.NoError(t, err)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-		var res struct {
-			Items []domain.ExternalAccount `json:"items"`
-			Count int                      `json:"count"`
-		}
-		err = json.NewDecoder(resp.Body).Decode(&res)
-		require.NoError(t, err)
-		assert.Len(t, res.Items, 2)
-		assert.Equal(t, 2, res.Count)
-		assert.Equal(t, "@external/BRL:universal", res.Items[0].Alias)
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 
 	t.Run("GET /v1/accounts/receivables - List", func(t *testing.T) {
