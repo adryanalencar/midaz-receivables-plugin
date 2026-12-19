@@ -223,4 +223,16 @@ func TestAditumAdapter_ParseWebhook(t *testing.T) {
 		assert.Nil(t, event)
 		assert.Equal(t, ErrInvalidWebhookAuth, err)
 	})
+
+	t.Run("missing auth header is rejected", func(t *testing.T) {
+		event, err := adapter.ParseWebhook(context.Background(), creds, map[string]string{}, webhookBody)
+		assert.Nil(t, event)
+		assert.ErrorIs(t, err, domain.ErrWebhookUnauthorized)
+	})
+
+	t.Run("connection without token or secret is rejected", func(t *testing.T) {
+		event, err := adapter.ParseWebhook(context.Background(), &domain.ConnectionCredentials{MerchantCode: "m"}, map[string]string{"Authorization": "Bearer anything"}, webhookBody)
+		assert.Nil(t, event)
+		assert.ErrorIs(t, err, domain.ErrWebhookUnauthorized)
+	})
 }

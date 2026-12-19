@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/providers/webhookauth"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/shopspring/decimal"
 )
@@ -183,7 +184,18 @@ func (a *Adapter) FetchPayoutSchedule(ctx context.Context, creds *domain.Connect
 }
 
 // ParseWebhook processes inbound SumUp webhook events.
+// The request must carry "X-Payload-Signature": HMAC-SHA256 of the raw body keyed
+// by the connection's webhook secret. Connections without a webhook secret
+// cannot receive webhooks (fail closed).
 func (a *Adapter) ParseWebhook(ctx context.Context, creds *domain.ConnectionCredentials, headers map[string]string, body []byte) (*domain.WebhookEvent, error) {
+	if creds == nil || creds.WebhookSecret == "" {
+		return nil, fmt.Errorf("sumup: connection has no webhook_secret configured: %w", domain.ErrWebhookUnauthorized)
+	}
+	signature := webhookauth.Header(headers, "X-Payload-Signature")
+	if !webhookauth.MatchDigest(signature, webhookauth.HMACSHA256(creds.WebhookSecret, body)) {
+		return nil, fmt.Errorf("sumup: %w", domain.ErrWebhookUnauthorized)
+	}
+
 	var tx SumUpTransaction
 	if err := json.Unmarshal(body, &tx); err != nil {
 		return nil, fmt.Errorf("sumup: invalid webhook JSON body: %w", err)

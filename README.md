@@ -129,8 +129,27 @@ MIDAZ_LEDGER_ID=01948df2-0000-7000-8000-000000000002
 # Matcher 6 Reconciliation
 MATCHER_URL=http://localhost:4018
 MATCHER_CONTEXT_SLUG=acquirers-settlement
-MATCHER_WEBHOOK_SECRET=secret_matcher_local_123
+MATCHER_WEBHOOK_SECRET=            # optional; route disabled when empty, min 32 chars
+
+# Inter-plugin auth (same value as INTERNAL_API_TOKEN in the Open Finance plugin)
+OPENFINANCE_PLUGIN_URL=http://localhost:8085
+INTERNAL_API_TOKEN=                # required, min 32 chars (openssl rand -hex 32)
 ```
+
+### 🔒 Security
+
+The service refuses to start (`Invalid configuration`) when a required secret is missing:
+`CREDENTIALS_ENCRYPTION_KEY`, `DB_PASSWORD` (unless `DATABASE_URL`/`DB_URI`) and `INTERNAL_API_TOKEN`. No secret has a default value.
+
+Acquirer webhooks (`/v1/webhooks/{sumup|pagbank|aditum}/:connection_id`) are rejected with `401` unless they carry a valid credential for that connection:
+
+| Acquirer | Header | Check | Connection credential |
+|---|---|---|---|
+| SumUp | `X-Payload-Signature` | hex HMAC-SHA256 of the raw body | `webhookSecret` (required) |
+| PagBank | `x-authenticity-token` | hex SHA-256 of `<token>-<raw body>` | `token` / `apiKey` |
+| Aditum | `Authorization` | Bearer/Basic equal to the token or webhook secret | `token` or `webhookSecret` |
+
+A connection only accepts webhooks on its own acquirer route. `/v1/webhooks/matcher` exists only when `MATCHER_WEBHOOK_SECRET` is set and requires it in `X-Webhook-Secret`.
 
 ---
 
