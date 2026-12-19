@@ -16,7 +16,6 @@ import (
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/crypto"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/services/command"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/services/query"
-	"github.com/LerianStudio/midaz-plugin-receivables/internal/workers"
 )
 
 func main() {
@@ -85,8 +84,7 @@ func main() {
 		}
 	}
 
-	// 9. Matcher 6 Reconciliation Client & Open Finance Internal Client
-	matcherClient := httpOut.NewMatcherClient(cfg, nil)
+	// 9. Open Finance Internal Client (releases the held bank line after settlement)
 	openFinanceClient := httpOut.NewOpenFinanceClient(cfg, nil)
 
 	// 10. CQRS Command & Query Handlers
@@ -94,37 +92,36 @@ func main() {
 	var createConnectionHandler *command.CreateAcquirerConnectionHandler
 	var ingestSaleHandler *command.IngestAcquirerSaleHandler
 	var settleMatchedHandler *command.SettleMatchedReceivableHandler
-	var uploadMatcherHandler *command.UploadReceivablesToMatcherHandler
 	var calendarHandler *query.GetCalendarHandler
-	var matcherWorker *workers.MatcherUploadWorker
 
 	if repo != nil {
-		createAccountHandler = command.NewCreateReceivablesAccountHandler(repo, midazClient, matcherClient, cfg)
+		createAccountHandler = command.NewCreateReceivablesAccountHandler(repo, midazClient, cfg)
 		ingestSaleHandler = command.NewIngestAcquirerSaleHandler(repo, midazClient, cfg)
 		settleMatchedHandler = command.NewSettleMatchedReceivableHandler(repo, midazClient).WithOpenFinanceNotifier(openFinanceClient)
-		uploadMatcherHandler = command.NewUploadReceivablesToMatcherHandler(repo, matcherClient)
 		calendarHandler = query.NewGetCalendarHandler(repo)
 
 		if encryptor != nil {
 			createConnectionHandler = command.NewCreateAcquirerConnectionHandler(repo, providerFactory, encryptor)
 		}
-
-		matcherWorker = workers.NewMatcherUploadWorker(cfg, uploadMatcherHandler)
 	}
 
 	// 11. Inbound HTTP Adapters & Handlers
 	manifestHandler := httpIn.NewManifestHandler(cfg)
 	accountHandler := httpIn.NewAccountHandler(cfg, repo, createAccountHandler, calendarHandler, midazClient)
 	connectionHandler := httpIn.NewConnectionHandler(cfg, repo, createConnectionHandler, ingestSaleHandler, providerFactory, encryptor)
-	matcherWebhookHandler := httpIn.NewMatcherWebhookHandler(cfg, settleMatchedHandler)
+	var settlementHandler *httpIn.SettlementHandler
+	if repo != nil {
+		settlementHandler = httpIn.NewSettlementHandler(cfg, repo, settleMatchedHandler)
+	}
 	acquirerWebhookHandler := httpIn.NewAcquirerWebhookHandler(cfg, repo, ingestSaleHandler, providerFactory, encryptor)
 
 	router := httpIn.NewRouter(
 		manifestHandler,
 		accountHandler,
 		connectionHandler,
-		matcherWebhookHandler,
+		settlementHandler,
 		acquirerWebhookHandler,
+		cfg.InternalAPIToken,
 	)
 
 	// 12. Run Service with Graceful Shutdown
@@ -132,7 +129,6 @@ func main() {
 		FiberApp: router,
 		Config:   cfg,
 		Logger:   logger,
-		Worker:   matcherWorker,
 	}
 
 	service.Run()

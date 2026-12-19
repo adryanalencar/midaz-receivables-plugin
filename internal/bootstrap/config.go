@@ -29,21 +29,20 @@ type Config struct {
 	DBAutoMigrate bool   `env:"DB_AUTO_MIGRATE" default:"true"`
 
 	// Midaz Ledger Core Settings
-	MidazOnboardingURL  string `env:"MIDAZ_ONBOARDING_URL" default:"http://localhost:3000"`
-	MidazTransactionURL string `env:"MIDAZ_TRANSACTION_URL" default:"http://localhost:3001"`
-	MidazOrganizationID string `env:"MIDAZ_ORGANIZATION_ID"`
-	MidazLedgerID       string `env:"MIDAZ_LEDGER_ID"`
+	MidazOnboardingURL        string `env:"MIDAZ_ONBOARDING_URL" default:"http://localhost:3000"`
+	MidazTransactionURL       string `env:"MIDAZ_TRANSACTION_URL" default:"http://localhost:3001"`
+	MidazOrganizationID       string `env:"MIDAZ_ORGANIZATION_ID"`
+	MidazLedgerID             string `env:"MIDAZ_LEDGER_ID"`
 	MidazClearingAccountAlias string `env:"MIDAZ_CLEARING_ACCOUNT_ALIAS" default:"@external/BRL:universal"`
-	MidazAuthToken      string `env:"MIDAZ_AUTH_TOKEN" default:""`
+	MidazAuthToken            string `env:"MIDAZ_AUTH_TOKEN" default:""`
 
-	// Matcher 6 Reconciliation Settings (:4018)
-	MatcherURL              string `env:"MATCHER_URL" default:"http://localhost:4018"`
-	MatcherContextSlug      string `env:"MATCHER_CONTEXT_SLUG" default:"acquirers-settlement"`
-	MatcherWebhookSecret    string `env:"MATCHER_WEBHOOK_SECRET" default:"secret_matcher_local_123"`
-	MatcherUploadWindowDays int    `env:"MATCHER_UPLOAD_WINDOW_DAYS" default:"7"`
+	// Internal API (called by the Arcv reconciler). Requests to /v1/internal/* must send
+	// this value in the X-Internal-Token header. When empty, the internal routes answer 503.
+	InternalAPIToken string `env:"INTERNAL_API_TOKEN" default:""`
 
 	// Inter-Plugin Integration (Open Finance Plugin :8085)
-	OpenFinancePluginURL string `env:"OPENFINANCE_PLUGIN_URL" default:"http://localhost:8085"`
+	OpenFinancePluginURL        string `env:"OPENFINANCE_PLUGIN_URL" default:"http://localhost:8085"`
+	OpenFinanceInternalAPIToken string `env:"OPENFINANCE_INTERNAL_API_TOKEN" default:""`
 
 	// Worker Schedule Settings
 	SyncIntervalMinutes int `env:"SYNC_INTERVAL_MINUTES" default:"60"`

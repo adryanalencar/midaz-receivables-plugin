@@ -19,7 +19,7 @@ func (h *ManifestHandler) GetManifest(c *fiber.Ctx) error {
 		"name":        "midaz-plugin-receivables",
 		"version":     "1.0.0",
 		"displayName": "Acquirer Receivables & Settlement",
-		"description": "Multi-tenant card acquirers agenda orchestration and automated three-way bank settlement reconciliation with Matcher 6",
+		"description": "Multi-tenant card acquirers agenda orchestration and settlement of bank deposits against expected receivables",
 		"category":    "reconciliation",
 		"icon":        "CreditCard",
 		"routes": []fiber.Map{
@@ -39,16 +39,15 @@ func (h *ManifestHandler) GetManifest(c *fiber.Ctx) error {
 			},
 			{
 				"path":         "/receivables/reconciliation",
-				"label":        "Matcher Reconciliation",
+				"label":        "Settlement Reconciliation",
 				"componentUrl": "/remoteEntry.js",
 				"scope":        "midazReceivables",
 				"module":       "./ReconciliationView",
 			},
 		},
 		"configuration": fiber.Map{
-			"supportedAcquirers":   []string{"SUMUP", "PAGBANK", "ADITUM"},
-			"matcherEngineVersion": "6.0.0-beta.1",
-			"pluginHost":           h.cfg.PluginHost,
+			"supportedAcquirers": []string{"SUMUP", "PAGBANK", "ADITUM"},
+			"pluginHost":         h.cfg.PluginHost,
 		},
 	}
 

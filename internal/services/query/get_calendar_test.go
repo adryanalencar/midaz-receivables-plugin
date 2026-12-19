@@ -55,16 +55,10 @@ func (m *MockRepo) FindSaleByNSU(ctx context.Context, connectionID, nsu string) 
 func (m *MockRepo) FindInstallmentByReceivableCode(ctx context.Context, acquirer domain.AcquirerType, nsu string, installmentNumber int) (*domain.Installment, error) {
 	return nil, nil
 }
-func (m *MockRepo) ListPendingInstallmentsForMatcher(ctx context.Context, windowStart, windowEnd time.Time, limit int) ([]domain.Installment, error) {
-	return nil, nil
-}
-func (m *MockRepo) MarkInstallmentUploadedToMatcher(ctx context.Context, installmentID, matcherRecordID string) error {
-	return nil
-}
 func (m *MockRepo) UpdateInstallmentReceivableTxID(ctx context.Context, installmentID, txID string) error {
 	return nil
 }
-func (m *MockRepo) MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, matcherRunID string, settlementDate time.Time) error {
+func (m *MockRepo) MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, reconciliationID string, settlementDate time.Time) error {
 	return nil
 }
 func (m *MockRepo) GetReceivablesCalendar(ctx context.Context, filter domain.CalendarFilter) ([]domain.Installment, error) {

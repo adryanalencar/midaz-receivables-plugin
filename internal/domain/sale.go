@@ -56,8 +56,7 @@ type Installment struct {
 	Status                 InstallmentStatus `json:"status"`
 	MidazReceivableTxID    *string           `json:"midazReceivableTxId,omitempty"`
 	MidazSettlementTxID    *string           `json:"midazSettlementTxId,omitempty"`
-	MatcherRecordID        *string           `json:"matcherRecordId,omitempty"`
-	MatcherRunID           *string           `json:"matcherRunId,omitempty"`
+	ReconciliationID       *string           `json:"reconciliationId,omitempty"` // Reference supplied by the external reconciler when the installment was settled
 	CreatedAt              time.Time         `json:"createdAt"`
 	UpdatedAt              time.Time         `json:"updatedAt"`
 }
