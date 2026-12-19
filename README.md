@@ -13,12 +13,12 @@ Fintechs, marketplaces, and merchant aggregators operating across multiple busin
 
 **The Solution:**
 This plugin acts as the central bridge between **Card Acquirers**, **Midaz Ledger**, **Plugin Open Finance**, and **Matcher 6**:
-* **Receivables Account Provisioning:** Provisions merchant receivables accounts (`@<alias>/receivables`) in Midaz and allows binding multiple acquirer credentials to them (1 Account : $N$ Connections).
-* **D+0 (Sale Ingestion):** Ingests card sales from SumUp/PagBank/Aditum and books them into `@<alias>/receivables` counterbalanced by universal clearing accounts (`@external/acquirer_<name>`).
+* **Receivables Account Provisioning:** Provisions merchant receivables accounts (`@<alias>_receivables`) in Midaz and allows binding multiple acquirer credentials to them (1 Account : $N$ Connections).
+* **D+0 (Sale Ingestion):** Ingests card sales from SumUp/PagBank/Aditum and books them into `@<alias>_receivables` funded from Midaz's single `@external/BRL` account through the internal `@acquirer_<name>` liquidity account (origin identified by the `origin`/`acquirer` metadata).
 * **D+X (Settlement Day):** When the bank deposit arrives, `plugin-openfinance` intercepts the credit and routes it to **Matcher 6** as Source B instead of posting a direct deposit.
 * **Matcher 6 (Reconciliation):** Matches the expected receivable (Source A) with the real bank statement credit (Source B).
 * **Midaz Settlement (Double-Entry Extinguishment):** Upon Matcher 6 approval, this plugin executes an atomic transfer in Midaz:
-  $$\texttt{@<alias>/receivables} \longrightarrow \texttt{@<alias>/checking}$$
+  $$\texttt{@<alias>\_receivables} \longrightarrow \texttt{@<alias>\_of\_<bank>}$$
   The receivable is cleared, liquid cash is made available, and balance sheet integrity is preserved with **zero duplication**.
 
 ---
@@ -36,7 +36,7 @@ flowchart TD
     subgraph ReceivablesPlugin["2. Midaz Plugin: Receivables (Port 8082)"]
         direction TB
         subgraph AccountModel["Multi-Connection Model"]
-            RecAcc["Receivables Account<br/>@merchant_alpha/receivables"]
+            RecAcc["Receivables Account<br/>@merchant_alpha_receivables"]
             Conn1["Connection 1: SumUp"]
             Conn2["Connection 2: PagBank"]
             RecAcc --- Conn1
@@ -47,9 +47,9 @@ flowchart TD
     end
 
     subgraph MidazPlatform["3. Midaz Core Ledger (Port 3000 / 3001)"]
-        Clearance["@external/acquirer_sumup<br/>(Universal External Clearing)"]
-        AgendaAcc["@merchant_alpha/receivables<br/>(Asset: Accrued Claims D+30)"]
-        LiquidAcc["@merchant_alpha/checking<br/>(Liability: Available Liquid Funds)"]
+        Clearance["@external/BRL<br/>(Midaz external account, auto-created)"]
+        AgendaAcc["@merchant_alpha_receivables<br/>(Asset: Accrued Claims D+30)"]
+        LiquidAcc["@merchant_alpha_of_sicredi<br/>(Liability: Available Liquid Funds)"]
     end
 
     subgraph OFFlow["4. Plugin Open Finance (Port 8080)"]

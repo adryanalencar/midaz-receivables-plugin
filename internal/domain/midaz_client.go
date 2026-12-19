@@ -50,23 +50,10 @@ type MultiSourceTransactionPayload struct {
 	Metadata                 map[string]any              `json:"metadata"`
 }
 
-// ExternalAccount represents an external clearing account in Midaz.
-type ExternalAccount struct {
-	ID        string `json:"id"`
-	Alias     string `json:"alias"`
-	Name      string `json:"name"`
-	AssetCode string `json:"assetCode"`
-	Type      string `json:"type"`
-}
-
 // IMidazLedgerClient defines the outbound port to Midaz Onboarding and Transaction APIs.
 type IMidazLedgerClient interface {
-	// ListExternalAccounts retrieves all accounts with type="external" from Midaz.
-	ListExternalAccounts(ctx context.Context, organizationID, ledgerID string) ([]ExternalAccount, error)
-	// EnsureClearingAccount verifies or creates the universal @external/BRL:universal account.
-	EnsureClearingAccount(ctx context.Context, organizationID, ledgerID string, acquirer AcquirerType) (string, error)
-
-	// EnsureAcquirerInternalAccount verifies or creates the internal liquidity account for an acquirer (e.g. @acquirer/sumup).
+	// EnsureAcquirerInternalAccount verifies or creates the internal liquidity account for an acquirer (e.g. @acquirer_sumup).
+	// The external counterpart is always ExternalBRLAccountAlias, which Midaz creates on its own.
 	EnsureAcquirerInternalAccount(ctx context.Context, organizationID, ledgerID string, acquirer AcquirerType) (string, error)
 
 	// CreateAccount provisions an internal account in Midaz, supporting native parentAccountId hierarchy.

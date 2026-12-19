@@ -87,16 +87,9 @@ func (h *IngestAcquirerSaleHandler) Execute(ctx context.Context, input IngestAcq
 	}
 
 	// 3. Post D+0 two-step double-entry in Midaz for each installment:
-	//    Step A: Fund the internal acquirer account from universal external fiat (immediate)
+	//    Step A: Fund the internal acquirer account from @external/BRL (immediate); the origin
+	//            is identified by metadata ("origin", "acquirer"), not by a dedicated external account
 	//    Step B: Allocate from internal acquirer account to receivables account as PENDING (on-hold)
-	universalClearingAlias := acc.ExternalAccountAlias
-	if universalClearingAlias == "" {
-		if h.cfg != nil && h.cfg.MidazClearingAccountAlias != "" {
-			universalClearingAlias = h.cfg.MidazClearingAccountAlias
-		} else {
-			universalClearingAlias = domain.UniversalFiatClearingAccount
-		}
-	}
 	acquirerInternalAlias := domain.AcquirerInternalAccountAlias(sale.Acquirer)
 
 	for i := range sale.Installments {
@@ -111,10 +104,11 @@ func (h *IngestAcquirerSaleHandler) Execute(ctx context.Context, input IngestAcq
 				sale.Acquirer, sale.NSU, inst.InstallmentNumber, sale.InstallmentsCount),
 			Code:                    fundingCode,
 			Amount:                  inst.GrossAmount,
-			SourceAccountAlias:      universalClearingAlias,
+			SourceAccountAlias:      domain.ExternalBRLAccountAlias,
 			DestinationAccountAlias: acquirerInternalAlias,
 			Pending:                 false,
 			Metadata: map[string]any{
+				"origin":             "acquirer",
 				"acquirer":           string(sale.Acquirer),
 				"nsu":                sale.NSU,
 				"installment_number": inst.InstallmentNumber,
@@ -125,10 +119,10 @@ func (h *IngestAcquirerSaleHandler) Execute(ctx context.Context, input IngestAcq
 			return fmt.Errorf("ingest_acquirer_sale: failed posting funding transaction for installment %d: %w", inst.InstallmentNumber, err)
 		}
 
-		// Step B: Post Pending Transaction from internal acquirer account (puts funds on-hold in @acquirer/<name>)
+		// Step B: Post Pending Transaction from internal acquirer account (puts funds on-hold in @acquirer_<name>)
 		mdrAccountAlias := acc.MDRRevenueAccountAlias
 		if mdrAccountAlias == "" {
-			mdrAccountAlias = acc.AccountAlias + "/mdr_revenue"
+			mdrAccountAlias = domain.MDRAccountAlias(acc.AccountAlias)
 		}
 
 		metadata := map[string]any{

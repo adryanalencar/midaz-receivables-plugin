@@ -22,8 +22,7 @@ type CreateReceivablesAccountInput struct {
 	LedgerID                    string         `json:"ledgerId"`
 	ParentAccountID             *string        `json:"parentAccountId,omitempty"`    // Mother Account ID in Midaz (CNPJ Master)
 	MotherAccountAlias          string         `json:"motherAccountAlias,omitempty"` // e.g. "@merchant_alpha"
-	Alias                       string         `json:"alias"`                        // e.g. "@merchant_alpha/receivables"
-	ExternalAccountAlias        string         `json:"externalAccountAlias,omitempty"` // Chosen Midaz external clearing account
+	Alias                       string         `json:"alias"`                        // stable client identifier, e.g. "merchant_alpha" -> "@merchant_alpha_receivables"
 	Name                        string         `json:"name"`
 	CNPJ                        string         `json:"cnpj"`
 	DefaultCheckingAccountAlias string         `json:"defaultCheckingAccountAlias"`
@@ -63,21 +62,18 @@ func (h *CreateReceivablesAccountHandler) Execute(ctx context.Context, input Cre
 		return nil, ErrEmptyAccountName
 	}
 
-	alias := input.Alias
-	if !strings.HasPrefix(alias, "@") {
-		alias = "@" + alias
-	}
-	if !strings.HasSuffix(alias, "/receivables") {
-		alias = alias + "/receivables"
+	base, err := domain.NormalizeAliasBase(input.Alias)
+	if err != nil {
+		return nil, fmt.Errorf("create_receivables_account: %w", err)
 	}
 
-	mdrAlias := alias + "/mdr_revenue"
-	feeAlias := alias + "/fees"
-
-	checkingAlias := input.DefaultCheckingAccountAlias
-	if checkingAlias != "" && !strings.HasPrefix(checkingAlias, "@") {
-		checkingAlias = "@" + checkingAlias
+	alias, mdrAlias, feeAlias, err := domain.ReceivablesAccountAliases(base)
+	if err != nil {
+		return nil, fmt.Errorf("create_receivables_account: %w", err)
 	}
+
+	checkingAlias := domain.NormalizeAccountAlias(input.DefaultCheckingAccountAlias)
+	motherAlias := domain.NormalizeAccountAlias(input.MotherAccountAlias)
 
 	// 1. Provision Receivables Subaccount in Midaz with native parentAccountId (Mother Account)
 	midazAccountID, err := h.midazClient.CreateAccount(ctx, input.OrganizationID, input.LedgerID, alias, input.Name, "creditCard", input.ParentAccountID)
@@ -93,10 +89,10 @@ func (h *CreateReceivablesAccountHandler) Execute(ctx context.Context, input Cre
 		subParentID = input.ParentAccountID
 	}
 
-	// 2. Provision MDR Revenue Subaccount in Midaz (@<merchant>/receivables/mdr_revenue)
+	// 2. Provision MDR Revenue Subaccount in Midaz (@<merchant>_receivables_mdr, child via parentAccountId)
 	_, _ = h.midazClient.CreateAccount(ctx, input.OrganizationID, input.LedgerID, mdrAlias, input.Name+" - MDR Revenue", "revenue", subParentID)
 
-	// 3. Provision Tariff/Fee Subaccount in Midaz (@<merchant>/receivables/fees)
+	// 3. Provision Tariff/Fee Subaccount in Midaz (@<merchant>_receivables_fees, child via parentAccountId)
 	_, _ = h.midazClient.CreateAccount(ctx, input.OrganizationID, input.LedgerID, feeAlias, input.Name+" - Tariffs & Deductions", "deposit", subParentID)
 
 	// 4. Ensure dedicated tenant Context in Matcher 6 if matcher client is configured
@@ -108,17 +104,6 @@ func (h *CreateReceivablesAccountHandler) Execute(ctx context.Context, input Cre
 		}
 	}
 
-	extAlias := strings.TrimSpace(input.ExternalAccountAlias)
-	if extAlias == "" {
-		if h.cfg != nil && h.cfg.MidazClearingAccountAlias != "" {
-			extAlias = h.cfg.MidazClearingAccountAlias
-		} else {
-			extAlias = domain.UniversalFiatClearingAccount
-		}
-	} else if !strings.HasPrefix(extAlias, "@") {
-		extAlias = "@" + extAlias
-	}
-
 	now := time.Now().UTC()
 	account := &domain.ReceivablesAccount{
 		ID:                     uuid.NewString(),
@@ -126,9 +111,8 @@ func (h *CreateReceivablesAccountHandler) Execute(ctx context.Context, input Cre
 		LedgerID:               input.LedgerID,
 		MidazAccountID:         midazAccountID,
 		ParentAccountID:        input.ParentAccountID,
-		MotherAccountAlias:     input.MotherAccountAlias,
+		MotherAccountAlias:     motherAlias,
 		AccountAlias:           alias,
-		ExternalAccountAlias:   extAlias,
 		MDRRevenueAccountAlias: mdrAlias,
 		FeeAccountAlias:        feeAlias,
 		CheckingAccountAlias:   checkingAlias,
