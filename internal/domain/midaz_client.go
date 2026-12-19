@@ -2,9 +2,26 @@ package domain
 
 import (
 	"context"
+	"errors"
 
 	"github.com/shopspring/decimal"
 )
+
+// ErrMidazIdempotencyKeyInUse is returned when Midaz answers 409 (error 0084) to a transaction
+// creation. In Midaz v3 this means the X-Idempotency key is locked without a stored transaction:
+// the first request is still in flight, or it failed before being persisted and the key is only
+// released when its TTL expires. It is NOT proof the transaction exists.
+var ErrMidazIdempotencyKeyInUse = errors.New("midaz: idempotency key already in use (request in flight or previous attempt failed)")
+
+// MidazIdempotencyKey returns the deterministic X-Idempotency key sent with a transaction code.
+// Codes are deterministic per acquirer/NSU/installment (FUND-, REC-, SETTLE-), so reprocessing
+// the same sale always reuses the same key.
+func MidazIdempotencyKey(code string) string {
+	if code == "" {
+		return ""
+	}
+	return "rec:" + code
+}
 
 // MidazTransactionPayload encapsulates the fields needed to post double-entry transactions to Midaz.
 type MidazTransactionPayload struct {
