@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
@@ -194,8 +195,20 @@ func (a *Adapter) ParseWebhook(ctx context.Context, creds *domain.ConnectionCred
 	}
 
 	return &domain.WebhookEvent{
-		Type:     "SALE_CREATED",
+		Type:     webhookEventType(tx.Status),
 		RawEvent: string(body),
 		Sale:     sale,
 	}, nil
+}
+
+// webhookEventType maps a SumUp transaction status to the plugin's webhook event type.
+func webhookEventType(status string) string {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "CANCELLED", "CANCELED", "REFUNDED":
+		return domain.WebhookEventSaleCancelled
+	case "CHARGEBACK", "CHARGE_BACK":
+		return domain.WebhookEventChargeback
+	default:
+		return domain.WebhookEventSaleCreated
+	}
 }

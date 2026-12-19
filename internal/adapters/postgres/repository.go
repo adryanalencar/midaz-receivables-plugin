@@ -10,6 +10,7 @@ import (
 
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 var (
@@ -785,6 +786,116 @@ func (r *Repository) MarkInstallmentReconciled(ctx context.Context, installmentI
 	res, err := r.db.ExecContext(ctx, query, installmentID, midazSettlementTxID, matcherRunID, settlementDate)
 	if err != nil {
 		return fmt.Errorf("repository: failed to mark installment reconciled: %w", err)
+	}
+
+	rows, err := res.RowsAffected()
+	if err != nil || rows == 0 {
+		return ErrInstallmentNotFound
+	}
+
+	return nil
+}
+
+// ListInstallmentsBySale lists every installment of a sale, identified by connection and NSU.
+func (r *Repository) ListInstallmentsBySale(ctx context.Context, connectionID, nsu string) ([]domain.Installment, error) {
+	query := `
+		SELECT id, sale_id, connection_id, receivables_account_id,
+		       acquirer, nsu, installment_number,
+		       gross_amount, mdr_fee, net_amount,
+		       expected_settlement_date, actual_settlement_date, status,
+		       midaz_receivable_tx_id, midaz_settlement_tx_id,
+		       matcher_record_id, matcher_run_id,
+		       midaz_funding_tx_id, reversal_reason, reversed_at, acquirer_debit_amount,
+		       created_at, updated_at
+		FROM receivables_installments
+		WHERE connection_id = $1 AND nsu = $2
+		ORDER BY installment_number ASC
+	`
+
+	rows, err := r.db.QueryContext(ctx, query, connectionID, nsu)
+	if err != nil {
+		return nil, fmt.Errorf("repository: failed to list installments by sale: %w", err)
+	}
+	defer rows.Close()
+
+	var installments []domain.Installment
+	for rows.Next() {
+		var inst domain.Installment
+		var actualSettlementDate, reversedAt sql.NullTime
+		var midazRecTxID, midazSettleTxID, matcherRecordID, matcherRunID, fundingTxID, reversalReason sql.NullString
+		var debitAmount decimal.NullDecimal
+
+		if err := rows.Scan(
+			&inst.ID, &inst.SaleID, &inst.ConnectionID, &inst.ReceivablesAccountID,
+			&inst.Acquirer, &inst.NSU, &inst.InstallmentNumber,
+			&inst.GrossAmount, &inst.MDRFee, &inst.NetAmount,
+			&inst.ExpectedSettlementDate, &actualSettlementDate, &inst.Status,
+			&midazRecTxID, &midazSettleTxID,
+			&matcherRecordID, &matcherRunID,
+			&fundingTxID, &reversalReason, &reversedAt, &debitAmount,
+			&inst.CreatedAt, &inst.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("repository: failed to scan installment: %w", err)
+		}
+
+		if actualSettlementDate.Valid {
+			inst.ActualSettlementDate = &actualSettlementDate.Time
+		}
+		if midazRecTxID.Valid {
+			inst.MidazReceivableTxID = &midazRecTxID.String
+		}
+		if midazSettleTxID.Valid {
+			inst.MidazSettlementTxID = &midazSettleTxID.String
+		}
+		if matcherRecordID.Valid {
+			inst.MatcherRecordID = &matcherRecordID.String
+		}
+		if matcherRunID.Valid {
+			inst.MatcherRunID = &matcherRunID.String
+		}
+		if fundingTxID.Valid {
+			inst.MidazFundingTxID = &fundingTxID.String
+		}
+		if reversalReason.Valid {
+			inst.ReversalReason = &reversalReason.String
+		}
+		if reversedAt.Valid {
+			inst.ReversedAt = &reversedAt.Time
+		}
+		if debitAmount.Valid {
+			inst.AcquirerDebitAmount = &debitAmount.Decimal
+		}
+
+		installments = append(installments, inst)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("repository: failed iterating installments: %w", err)
+	}
+
+	return installments, nil
+}
+
+// MarkInstallmentReversed records a cancellation or chargeback on the installment.
+func (r *Repository) MarkInstallmentReversed(ctx context.Context, installmentID string, reversal domain.InstallmentReversal) error {
+	query := `
+		UPDATE receivables_installments
+		SET status = $2,
+		    reversal_reason = $3,
+		    reversed_at = $4,
+		    acquirer_debit_amount = $5,
+		    updated_at = NOW()
+		WHERE id = $1
+	`
+
+	var debitAmount decimal.NullDecimal
+	if reversal.AcquirerDebitAmount != nil {
+		debitAmount = decimal.NullDecimal{Decimal: *reversal.AcquirerDebitAmount, Valid: true}
+	}
+
+	res, err := r.db.ExecContext(ctx, query, installmentID, reversal.Status, reversal.Reason, reversal.ReversedAt, debitAmount)
+	if err != nil {
+		return fmt.Errorf("repository: failed to mark installment reversed: %w", err)
 	}
 
 	rows, err := res.RowsAffected()

@@ -94,6 +94,7 @@ func main() {
 	var createConnectionHandler *command.CreateAcquirerConnectionHandler
 	var ingestSaleHandler *command.IngestAcquirerSaleHandler
 	var settleMatchedHandler *command.SettleMatchedReceivableHandler
+	var reverseSaleHandler *command.ReverseAcquirerSaleHandler
 	var uploadMatcherHandler *command.UploadReceivablesToMatcherHandler
 	var calendarHandler *query.GetCalendarHandler
 	var matcherWorker *workers.MatcherUploadWorker
@@ -102,6 +103,7 @@ func main() {
 		createAccountHandler = command.NewCreateReceivablesAccountHandler(repo, midazClient, matcherClient, cfg)
 		ingestSaleHandler = command.NewIngestAcquirerSaleHandler(repo, midazClient, cfg)
 		settleMatchedHandler = command.NewSettleMatchedReceivableHandler(repo, midazClient).WithOpenFinanceNotifier(openFinanceClient)
+		reverseSaleHandler = command.NewReverseAcquirerSaleHandler(repo, midazClient, cfg)
 		uploadMatcherHandler = command.NewUploadReceivablesToMatcherHandler(repo, matcherClient)
 		calendarHandler = query.NewGetCalendarHandler(repo)
 
@@ -117,7 +119,8 @@ func main() {
 	accountHandler := httpIn.NewAccountHandler(cfg, repo, createAccountHandler, calendarHandler, midazClient)
 	connectionHandler := httpIn.NewConnectionHandler(cfg, repo, createConnectionHandler, ingestSaleHandler, providerFactory, encryptor)
 	matcherWebhookHandler := httpIn.NewMatcherWebhookHandler(cfg, settleMatchedHandler)
-	acquirerWebhookHandler := httpIn.NewAcquirerWebhookHandler(cfg, repo, ingestSaleHandler, providerFactory, encryptor)
+	acquirerWebhookHandler := httpIn.NewAcquirerWebhookHandler(cfg, repo, ingestSaleHandler, providerFactory, encryptor).
+		WithReverseSaleHandler(reverseSaleHandler)
 
 	router := httpIn.NewRouter(
 		manifestHandler,
@@ -126,6 +129,8 @@ func main() {
 		matcherWebhookHandler,
 		acquirerWebhookHandler,
 	)
+
+	httpIn.RegisterSaleReversalRoutes(router, httpIn.NewSaleReversalHandler(cfg, reverseSaleHandler))
 
 	// 12. Run Service with Graceful Shutdown
 	service := &bootstrap.Service{

@@ -257,3 +257,16 @@ func TestRouter_MatcherWebhookEndpoint(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
+
+func (m *MockRepo) ListInstallmentsBySale(ctx context.Context, connectionID, nsu string) ([]domain.Installment, error) {
+	return nil, nil
+}
+func (m *MockRepo) MarkInstallmentReversed(ctx context.Context, installmentID string, reversal domain.InstallmentReversal) error {
+	return nil
+}
+func (m *MockMidazClient) CancelTransaction(ctx context.Context, organizationID, ledgerID, transactionID string) error {
+	return nil
+}
+func (m *MockMidazClient) RevertTransaction(ctx context.Context, organizationID, ledgerID, transactionID string) (string, error) {
+	return "", nil
+}

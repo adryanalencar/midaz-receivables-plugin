@@ -115,3 +115,10 @@ func TestGetCalendarHandler_Execute(t *testing.T) {
 	assert.Equal(t, "inst_cal_1", installments[0].ID)
 	repo.AssertExpectations(t)
 }
+
+func (m *MockRepo) ListInstallmentsBySale(ctx context.Context, connectionID, nsu string) ([]domain.Installment, error) {
+	return nil, nil
+}
+func (m *MockRepo) MarkInstallmentReversed(ctx context.Context, installmentID string, reversal domain.InstallmentReversal) error {
+	return nil
+}

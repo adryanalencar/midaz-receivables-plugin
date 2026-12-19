@@ -93,6 +93,12 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 			continue
 		}
 
+		// A cancelled / charged-back installment no longer has a pending booking to commit, so it cannot be
+		// the source of a deposit. Fail loudly so the match is reviewed instead of posting a wrong entry.
+		if inst.Status == domain.InstallmentStatusCancelled || inst.Status == domain.InstallmentStatusChargeback {
+			return fmt.Errorf("settle_matched_receivable: installment %s is %s and cannot be settled", item.SourceARecordID, inst.Status)
+		}
+
 		acc, err := h.repo.FindReceivablesAccountByID(ctx, inst.ReceivablesAccountID)
 		if err != nil {
 			return fmt.Errorf("settle_matched_receivable: account lookup failed: %w", err)

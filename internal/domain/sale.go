@@ -59,6 +59,9 @@ type Installment struct {
 	MidazSettlementTxID    *string           `json:"midazSettlementTxId,omitempty"`
 	MatcherRecordID        *string           `json:"matcherRecordId,omitempty"`
 	MatcherRunID           *string           `json:"matcherRunId,omitempty"`
+	ReversalReason         *string           `json:"reversalReason,omitempty"`
+	ReversedAt             *time.Time        `json:"reversedAt,omitempty"`
+	AcquirerDebitAmount    *decimal.Decimal  `json:"acquirerDebitAmount,omitempty"`
 	CreatedAt              time.Time         `json:"createdAt"`
 	UpdatedAt              time.Time         `json:"updatedAt"`
 }
