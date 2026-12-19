@@ -123,7 +123,11 @@ func (a *Adapter) ValidateCredentials(ctx context.Context, creds *domain.Connect
 	return nil
 }
 
-// FetchSales retrieves historical charges from Aditum
+// maxChargesPages bounds how many pages a single FetchSales call reads.
+const maxChargesPages = 1000
+
+// FetchSales retrieves charges from Aditum inside the filter's date window, reading
+// every page (currentPage 1..totalPages). filter.Limit is the page size.
 func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCredentials, filter domain.SalesFilter) ([]domain.Sale, error) {
 	merchantCode := a.getMerchantCode(creds)
 	if merchantCode == "" {
@@ -135,12 +139,47 @@ func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCreden
 		return nil, ErrMissingMerchantToken
 	}
 
-	limit := filter.Limit
-	if limit <= 0 || limit > 100 {
-		limit = 50
+	pageSize := filter.Limit
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 100
 	}
 
-	endpoint := fmt.Sprintf("%s/v1/Charges?pageSize=%d&currentPage=1", a.portalBaseURL, limit)
+	sales := make([]domain.Sale, 0)
+	for page := 1; ; page++ {
+		if page > maxChargesPages {
+			return nil, fmt.Errorf("aditum: charges listing exceeded %d pages; narrow the sync window", maxChargesPages)
+		}
+
+		response, err := a.fetchChargesPage(ctx, merchantCode, merchantToken, filter, pageSize, page)
+		if err != nil {
+			return nil, err
+		}
+
+		for i := range response.Charges {
+			charge := &response.Charges[i]
+			// Skip canceled or failed charges
+			status := strings.ToLower(charge.ChargeStatus)
+			if strings.Contains(status, "cancel") || strings.Contains(status, "denied") || strings.Contains(status, "error") {
+				continue
+			}
+
+			sale, err := NormalizeSale(charge, "", "")
+			if err != nil {
+				return nil, fmt.Errorf("aditum: failed to normalize charge %s: %w", charge.ID, err)
+			}
+			sales = append(sales, *sale)
+		}
+
+		if len(response.Charges) == 0 || page >= response.TotalPages {
+			break
+		}
+	}
+
+	return sales, nil
+}
+
+func (a *Adapter) fetchChargesPage(ctx context.Context, merchantCode, merchantToken string, filter domain.SalesFilter, pageSize, page int) (*AditumChargesListResponse, error) {
+	endpoint := fmt.Sprintf("%s/v1/Charges?pageSize=%d&currentPage=%d", a.portalBaseURL, pageSize, page)
 	if !filter.StartDate.IsZero() {
 		endpoint += "&startDate=" + filter.StartDate.Format("2006-01-02")
 	}
@@ -159,37 +198,21 @@ func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCreden
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("aditum: fetch sales request failed: %w", err)
+		return nil, fmt.Errorf("aditum: fetch sales request failed (page %d): %w", page, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("aditum: fetch sales returned HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("aditum: fetch sales returned HTTP %d (page %d): %s", resp.StatusCode, page, string(body))
 	}
 
 	var response AditumChargesListResponse
 	if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
-		return nil, fmt.Errorf("aditum: failed to decode sales response: %w", err)
+		return nil, fmt.Errorf("aditum: failed to decode sales response (page %d): %w", page, err)
 	}
 
-	sales := make([]domain.Sale, 0, len(response.Charges))
-	for i := range response.Charges {
-		charge := &response.Charges[i]
-		// Skip canceled or failed charges
-		status := strings.ToLower(charge.ChargeStatus)
-		if strings.Contains(status, "cancel") || strings.Contains(status, "denied") || strings.Contains(status, "error") {
-			continue
-		}
-
-		sale, err := NormalizeSale(charge, "", "")
-		if err != nil {
-			continue
-		}
-		sales = append(sales, *sale)
-	}
-
-	return sales, nil
+	return &response, nil
 }
 
 // FetchPayoutSchedule calculates scheduled settlements from Aditum charges

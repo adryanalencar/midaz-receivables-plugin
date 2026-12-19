@@ -10,6 +10,24 @@ import (
 
 type SumUpHistoryResponse struct {
 	Items []SumUpTransaction `json:"items"`
+	Links []SumUpLink        `json:"links"`
+}
+
+// SumUpLink is a pagination link of the transaction history. Href is a query string
+// (e.g. "limit=10&oldest_ref=...&order=ascending"), not a full URL.
+type SumUpLink struct {
+	Rel  string `json:"rel"`
+	Href string `json:"href"`
+}
+
+// nextQuery returns the query string of the "next" page, or "" on the last page.
+func (r *SumUpHistoryResponse) nextQuery() string {
+	for _, link := range r.Links {
+		if link.Rel == "next" {
+			return link.Href
+		}
+	}
+	return ""
 }
 
 type SumUpTransaction struct {

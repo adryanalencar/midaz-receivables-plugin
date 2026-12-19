@@ -49,6 +49,8 @@ services:
       - MATCHER_UPLOAD_WINDOW_DAYS=7
       - SYNC_INTERVAL_MINUTES=60
       - WORKER_BATCH_LIMIT=500
+      - SALES_SYNC_ENABLED=true
+      - SALES_SYNC_INITIAL_BACKFILL_DAYS=30
     depends_on:
       receivables-postgres:
         condition: service_healthy

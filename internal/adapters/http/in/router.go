@@ -62,6 +62,7 @@ func NewRouter(
 	// Connections endpoints
 	connections := v1.Group("/connections")
 	connections.Post("/:id/sync", connectionHandler.SyncConnection)
+	connections.Post("/:id/edi", connectionHandler.ImportAditumEdi)
 
 	// Webhook endpoints
 	webhooks := v1.Group("/webhooks")

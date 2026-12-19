@@ -131,3 +131,17 @@ func TestPagBankAdapter_ParseWebhook(t *testing.T) {
 	require.NotNil(t, event.Sale)
 	assert.Equal(t, "NSU_HOOK_PAG", event.Sale.NSU)
 }
+
+func TestPagBankAdapter_FetchSales_FullPageIsAnError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "2", r.URL.Query().Get("limit"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"charges": [{"id": "CHAR_1", "status": "PAID"}, {"id": "CHAR_2", "status": "PAID"}]}`))
+	}))
+	defer ts.Close()
+
+	adapter := NewAdapter(ts.URL, ts.Client())
+	_, err := adapter.FetchSales(context.Background(), &domain.ConnectionCredentials{Token: "t"}, domain.SalesFilter{Limit: 2})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrSalesPageTruncated)
+}
