@@ -57,6 +57,7 @@ func NewRouter(
 	// Connections endpoints
 	connections := v1.Group("/connections")
 	connections.Post("/:id/sync", connectionHandler.SyncConnection)
+	connections.Post("/:id/edi", connectionHandler.ImportAditumEdi)
 
 	// Installments across all receivables accounts (read by the external reconciler)
 	if settlementHandler != nil {

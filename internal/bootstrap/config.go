@@ -52,6 +52,20 @@ type Config struct {
 	// Worker Schedule Settings
 	SyncIntervalMinutes int `env:"SYNC_INTERVAL_MINUTES" default:"60"`
 	WorkerBatchLimit    int `env:"WORKER_BATCH_LIMIT" default:"500"`
+	// Acquirer Sales Sync Worker (pulls sales from SumUp, PagBank and Aditum per connection).
+	// Each connection is synced every acquirer_connections.sync_interval_minutes; the worker
+	// wakes every SALES_SYNC_TICK_SECONDS to find connections that are due.
+	SalesSyncEnabled             bool `env:"SALES_SYNC_ENABLED" default:"true"`
+	SalesSyncTickSeconds         int  `env:"SALES_SYNC_TICK_SECONDS" default:"60"`
+	SalesSyncInitialBackfillDays int  `env:"SALES_SYNC_INITIAL_BACKFILL_DAYS" default:"30"`
+	SalesSyncOverlapHours        int  `env:"SALES_SYNC_OVERLAP_HOURS" default:"24"`
+	SalesSyncWindowHours         int  `env:"SALES_SYNC_WINDOW_HOURS" default:"24"`
+	SalesSyncPageSize            int  `env:"SALES_SYNC_PAGE_SIZE" default:"100"`
+	SalesSyncTimeoutMinutes      int  `env:"SALES_SYNC_TIMEOUT_MINUTES" default:"15"`
+
+	// Aditum EDI 3.2 inbox: files dropped in <dir>/<connection_id>/ are imported by the sync
+	// worker and moved to processed/ or failed/. Empty disables the inbox (upload endpoint still works).
+	AditumEdiInboxDir string `env:"ADITUM_EDI_INBOX_DIR" default:""`
 }
 
 // GetDatabaseURI resolves the active PostgreSQL connection string.

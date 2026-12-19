@@ -67,7 +67,7 @@ func TestAditumAdapter_ValidateCredentials(t *testing.T) {
 func TestAditumAdapter_FetchSales(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/v1/Charges", r.URL.Path)
-		assert.Equal(t, "50", r.URL.Query().Get("pageSize"))
+		assert.Equal(t, "100", r.URL.Query().Get("pageSize"))
 		assert.Equal(t, "merc-test-1", r.Header.Get("merchantId"))
 
 		resp := AditumChargesListResponse{
@@ -235,4 +235,47 @@ func TestAditumAdapter_ParseWebhook(t *testing.T) {
 		assert.Nil(t, event)
 		assert.ErrorIs(t, err, domain.ErrWebhookUnauthorized)
 	})
+}
+
+func TestAditumAdapter_FetchSales_ReadsEveryPage(t *testing.T) {
+	requestedPages := make([]string, 0)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("currentPage")
+		requestedPages = append(requestedPages, page)
+		assert.Equal(t, "2026-03-01", r.URL.Query().Get("startDate"))
+		assert.Equal(t, "2026-03-02", r.URL.Query().Get("endDate"))
+
+		resp := AditumChargesListResponse{
+			CurrentPage: 1,
+			PageSize:    1,
+			TotalItems:  2,
+			TotalPages:  2,
+			Charges: []AditumChargeItem{{
+				ID:           "charge-" + page,
+				NSU:          "nsu-" + page,
+				ChargeStatus: "Authorized",
+				DataCobranca: "2026-03-01T12:00:00",
+				Transactions: []AditumTransactionItem{{
+					TransactionID: "tx-" + page, Amount: 1000, IsCapture: true,
+					PaymentType: "credit", InstallmentNumber: 1,
+				}},
+			}},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer ts.Close()
+
+	adapter := NewAdapter(ts.URL, ts.URL, ts.Client())
+	sales, err := adapter.FetchSales(context.Background(),
+		&domain.ConnectionCredentials{MerchantCode: "m", Token: "t"},
+		domain.SalesFilter{
+			StartDate: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC),
+			EndDate:   time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC),
+			Limit:     1,
+		})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1", "2"}, requestedPages)
+	require.Len(t, sales, 2)
+	assert.Equal(t, "nsu-1", sales[0].NSU)
+	assert.Equal(t, "nsu-2", sales[1].NSU)
 }
