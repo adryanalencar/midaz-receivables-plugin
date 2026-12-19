@@ -194,3 +194,27 @@ func (m *MockMidazClient) ListExternalAccounts(ctx context.Context, organization
 }
 
 
+
+
+func (m *MockRepository) ListInstallmentsBySale(ctx context.Context, connectionID, nsu string) ([]domain.Installment, error) {
+	args := m.Called(ctx, connectionID, nsu)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).([]domain.Installment), args.Error(1)
+}
+
+func (m *MockRepository) MarkInstallmentReversed(ctx context.Context, installmentID string, reversal domain.InstallmentReversal) error {
+	args := m.Called(ctx, installmentID, reversal)
+	return args.Error(0)
+}
+
+func (m *MockMidazClient) CancelTransaction(ctx context.Context, organizationID, ledgerID, transactionID string) error {
+	args := m.Called(ctx, organizationID, ledgerID, transactionID)
+	return args.Error(0)
+}
+
+func (m *MockMidazClient) RevertTransaction(ctx context.Context, organizationID, ledgerID, transactionID string) (string, error) {
+	args := m.Called(ctx, organizationID, ledgerID, transactionID)
+	return args.String(0), args.Error(1)
+}
