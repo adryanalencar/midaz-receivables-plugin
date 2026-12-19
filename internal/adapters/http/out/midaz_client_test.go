@@ -153,9 +153,59 @@ func TestMidazClient_PostTransaction(t *testing.T) {
 		assert.Equal(t, "REC-SUMUP-101-1", code)
 	})
 
-	t.Run("Conflict Idempotency (Already Created)", func(t *testing.T) {
+	t.Run("Sends Deterministic X-Idempotency Key And TTL", func(t *testing.T) {
+		var gotKey, gotTTL string
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotKey = r.Header.Get("X-Idempotency")
+			gotTTL = r.Header.Get("X-TTL")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"11111111-1111-1111-1111-111111111111"}`))
+		}))
+		defer ts.Close()
+
+		client := NewMidazClient(&bootstrap.Config{MidazTransactionURL: ts.URL}, ts.Client())
+		id, err := client.PostTransaction(context.Background(), "org_1", "led_1", &domain.MidazTransactionPayload{
+			Code:   "FUND-SUMUP-NSU1-1",
+			Amount: decimal.NewFromFloat(10.00),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "11111111-1111-1111-1111-111111111111", id)
+		assert.Equal(t, "rec:FUND-SUMUP-NSU1-1", gotKey)
+		assert.Equal(t, "86400", gotTTL)
+
+		client = NewMidazClient(&bootstrap.Config{MidazTransactionURL: ts.URL, MidazIdempotencyTTLSeconds: 600}, ts.Client())
+		_, err = client.PostMultiSourceTransaction(context.Background(), "org_1", "led_1", &domain.MultiSourceTransactionPayload{
+			Code:        "SETTLE-SUMUP-NSU1-1",
+			TotalAmount: decimal.NewFromFloat(10.00),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "rec:SETTLE-SUMUP-NSU1-1", gotKey)
+		assert.Equal(t, "600", gotTTL)
+	})
+
+	t.Run("Replayed Response Returns Original Transaction ID", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Idempotency-Replayed", "true")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"22222222-2222-2222-2222-222222222222"}`))
+		}))
+		defer ts.Close()
+
+		client := NewMidazClient(&bootstrap.Config{MidazTransactionURL: ts.URL}, ts.Client())
+		id, err := client.PostTransaction(context.Background(), "org_1", "led_1", &domain.MidazTransactionPayload{
+			Code:   "REC-SUMUP-NSU1-1",
+			Amount: decimal.NewFromFloat(10.00),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "22222222-2222-2222-2222-222222222222", id)
+	})
+
+	// Midaz has no uniqueness on "code": a 409 (0084) means the idempotency key is locked
+	// without a stored transaction, so it must be an error, never "already created".
+	t.Run("Conflict Means Key In Use, Not Already Created", func(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"code":"0084"}`))
 		}))
 		defer ts.Close()
 
@@ -169,8 +219,13 @@ func TestMidazClient_PostTransaction(t *testing.T) {
 			Amount: decimal.NewFromFloat(50.00),
 		}
 
-		code, err := client.PostTransaction(context.Background(), "org_1", "led_1", tx)
-		require.NoError(t, err)
-		assert.Equal(t, "REC-ALREADY-EXISTS", code)
+		_, err := client.PostTransaction(context.Background(), "org_1", "led_1", tx)
+		require.ErrorIs(t, err, domain.ErrMidazIdempotencyKeyInUse)
+
+		_, err = client.PostMultiSourceTransaction(context.Background(), "org_1", "led_1", &domain.MultiSourceTransactionPayload{
+			Code:        "SETTLE-ALREADY-EXISTS",
+			TotalAmount: decimal.NewFromFloat(50.00),
+		})
+		require.ErrorIs(t, err, domain.ErrMidazIdempotencyKeyInUse)
 	})
 }

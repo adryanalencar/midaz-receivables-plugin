@@ -7,12 +7,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/bootstrap"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/shopspring/decimal"
+)
+
+const (
+	// headerIdempotencyKey is read by Midaz (lib-commons constants.IdempotencyKey) on transaction creation.
+	headerIdempotencyKey = "X-Idempotency"
+	// headerIdempotencyTTL sets, in seconds, how long Midaz keeps the key in Redis.
+	headerIdempotencyTTL = "X-TTL"
+	// defaultIdempotencyTTLSeconds is used when MIDAZ_IDEMPOTENCY_TTL_SECONDS is not set (24h).
+	defaultIdempotencyTTLSeconds = 86400
 )
 
 // MidazClient handles outbound communication with Midaz Onboarding and Transaction APIs.
@@ -295,6 +305,7 @@ func (c *MidazClient) PostTransaction(ctx context.Context, organizationID, ledge
 		return "", fmt.Errorf("midaz: failed creating transaction request: %w", err)
 	}
 	c.setHeaders(req)
+	c.setIdempotencyHeaders(req, tx.Code)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -302,9 +313,11 @@ func (c *MidazClient) PostTransaction(ctx context.Context, organizationID, ledge
 	}
 	defer resp.Body.Close()
 
+	// Midaz has no uniqueness on "code"; deduplication comes from X-Idempotency. A replay of a
+	// transaction already created with this key returns 201 with the original body (and
+	// X-Idempotency-Replayed: true), so it flows through the success path below.
 	if resp.StatusCode == http.StatusConflict {
-		// Idempotent: transaction with this code was already processed
-		return tx.Code, nil
+		return "", idempotencyConflictError(resp, tx.Code)
 	}
 
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
@@ -436,6 +449,7 @@ func (c *MidazClient) PostMultiSourceTransaction(ctx context.Context, organizati
 		return "", fmt.Errorf("midaz: failed creating multi-source transaction request: %w", err)
 	}
 	c.setHeaders(req)
+	c.setIdempotencyHeaders(req, tx.Code)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -444,7 +458,7 @@ func (c *MidazClient) PostMultiSourceTransaction(ctx context.Context, organizati
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusConflict {
-		return tx.Code, nil
+		return "", idempotencyConflictError(resp, tx.Code)
 	}
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
@@ -462,6 +476,25 @@ func (c *MidazClient) PostMultiSourceTransaction(ctx context.Context, organizati
 	}
 
 	return tx.Code, nil
+}
+
+// setIdempotencyHeaders sends a deterministic X-Idempotency key derived from the transaction code.
+func (c *MidazClient) setIdempotencyHeaders(req *http.Request, code string) {
+	key := domain.MidazIdempotencyKey(code)
+	if key == "" {
+		return
+	}
+	ttl := c.cfg.MidazIdempotencyTTLSeconds
+	if ttl <= 0 {
+		ttl = defaultIdempotencyTTLSeconds
+	}
+	req.Header.Set(headerIdempotencyKey, key)
+	req.Header.Set(headerIdempotencyTTL, strconv.Itoa(ttl))
+}
+
+func idempotencyConflictError(resp *http.Response, code string) error {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	return fmt.Errorf("%w: key %s: %s", domain.ErrMidazIdempotencyKeyInUse, domain.MidazIdempotencyKey(code), strings.TrimSpace(string(body)))
 }
 
 func (c *MidazClient) setHeaders(req *http.Request) {
