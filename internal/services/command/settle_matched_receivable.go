@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,6 +34,11 @@ type SettleMatchedReceivableInput struct {
 	Items                    []MatchedReceivableItem   `json:"items"`
 	Deductions               []SettlementDeductionItem `json:"deductions,omitempty"` // Tariffs/deductions deducted by acquirer
 }
+
+// ErrSettlementFollowUpFailed signals that the settlement was posted to Midaz but at least one
+// follow-up step (marking installments as reconciled or notifying Open Finance) failed.
+// Callers can use errors.Is to tell it apart from a settlement that was not posted at all.
+var ErrSettlementFollowUpFailed = errors.New("settle_matched_receivable: settlement posted to Midaz but follow-up steps failed")
 
 type IOpenFinanceNotifier interface {
 	MarkTransactionProcessed(ctx context.Context, bankTxID, midazTxCode string) error
@@ -203,16 +209,24 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 		return fmt.Errorf("settle_matched_receivable: failed posting multi-source settlement to Midaz: %w", err)
 	}
 
-	// 3. Mark each installment as RECONCILED in repository
+	// 3. Mark each installment as RECONCILED in repository.
+	// The settlement is already posted, so every installment is attempted and failures are collected.
+	var followUpErrs []error
 	for _, inst := range resolvedInstallments {
 		if err := h.repo.MarkInstallmentReconciled(ctx, inst.ID, settleTxID, input.MatcherRunID, settlementDate); err != nil {
-			continue
+			followUpErrs = append(followUpErrs, fmt.Errorf("mark installment %s as reconciled (settlement tx %s): %w", inst.ID, settleTxID, err))
 		}
 	}
 
 	// 4. Inter-plugin notification: notify Open Finance that this bank deposit was settled via reconciliation
 	if h.openFinanceNotifier != nil && input.BankTransactionID != "" {
-		_ = h.openFinanceNotifier.MarkTransactionProcessed(ctx, input.BankTransactionID, settleTxID)
+		if err := h.openFinanceNotifier.MarkTransactionProcessed(ctx, input.BankTransactionID, settleTxID); err != nil {
+			followUpErrs = append(followUpErrs, fmt.Errorf("notify open finance that bank transaction %s was processed (settlement tx %s): %w", input.BankTransactionID, settleTxID, err))
+		}
+	}
+
+	if len(followUpErrs) > 0 {
+		return errors.Join(append([]error{ErrSettlementFollowUpFailed}, followUpErrs...)...)
 	}
 
 	return nil

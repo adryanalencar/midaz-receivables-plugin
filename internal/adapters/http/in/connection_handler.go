@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	libLog "github.com/LerianStudio/lib-commons/v2/commons/log"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/providers"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/bootstrap"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/crypto"
@@ -20,6 +21,7 @@ type ConnectionHandler struct {
 	ingestSaleHandler *command.IngestAcquirerSaleHandler
 	providerFactory   *providers.Factory
 	encryptor         crypto.Encryptor
+	logger            libLog.Logger
 }
 
 func NewConnectionHandler(
@@ -37,7 +39,16 @@ func NewConnectionHandler(
 		ingestSaleHandler: ingestSaleHandler,
 		providerFactory:   providerFactory,
 		encryptor:         encryptor,
+		logger:            &libLog.NoneLogger{},
 	}
+}
+
+// WithLogger sets the logger used to record sync failures.
+func (h *ConnectionHandler) WithLogger(logger libLog.Logger) *ConnectionHandler {
+	if logger != nil {
+		h.logger = logger
+	}
+	return h
 }
 
 // CreateConnection registers and validates an Acquirer connection bound to a ReceivablesAccount.
@@ -122,7 +133,10 @@ func (h *ConnectionHandler) SyncConnection(c *fiber.Ctx) error {
 	sales, err := provider.FetchSales(c.Context(), &creds, filter)
 	if err != nil {
 		errMsg := err.Error()
-		_ = h.repo.UpdateConnectionSyncState(c.Context(), conn.ID, "ERROR", &errMsg, time.Now().UTC())
+		h.logger.Errorf("connection %s: failed fetching sales from %s: %v", conn.ID, conn.AcquirerType, err)
+		if stateErr := h.repo.UpdateConnectionSyncState(c.Context(), conn.ID, "ERROR", &errMsg, time.Now().UTC()); stateErr != nil {
+			h.logger.Errorf("connection %s: failed recording ERROR sync state: %v", conn.ID, stateErr)
+		}
 		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{
 			"error": fmt.Sprintf("failed fetching sales from %s: %s", conn.AcquirerType, err.Error()),
 		})
@@ -130,6 +144,7 @@ func (h *ConnectionHandler) SyncConnection(c *fiber.Ctx) error {
 
 	// 5. Ingest each sale and post D+0 entries
 	ingestedCount := 0
+	ingestErrors := make([]fiber.Map, 0)
 	for i := range sales {
 		sale := &sales[i]
 		sale.ConnectionID = conn.ID
@@ -141,18 +156,30 @@ func (h *ConnectionHandler) SyncConnection(c *fiber.Ctx) error {
 			Sale:           sale,
 		})
 		if err != nil {
-			continue // Log and continue remainder
+			// Continue with the remaining sales, but record the failure.
+			h.logger.Errorf("connection %s: failed ingesting sale NSU %s: %v", conn.ID, sale.NSU, err)
+			ingestErrors = append(ingestErrors, fiber.Map{"nsu": sale.NSU, "error": err.Error()})
+			continue
 		}
 		ingestedCount++
 	}
 
 	now := time.Now().UTC()
-	_ = h.repo.UpdateConnectionSyncState(c.Context(), conn.ID, "SUCCESS", nil, now)
-
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+	resp := fiber.Map{
 		"status":         "success",
 		"connection_id":  conn.ID,
 		"sales_ingested": ingestedCount,
 		"last_sync_at":   now.Format(time.RFC3339),
-	})
+	}
+	if len(ingestErrors) > 0 {
+		resp["sales_failed"] = len(ingestErrors)
+		resp["errors"] = ingestErrors
+	}
+
+	if err := h.repo.UpdateConnectionSyncState(c.Context(), conn.ID, "SUCCESS", nil, now); err != nil {
+		h.logger.Errorf("connection %s: failed recording SUCCESS sync state: %v", conn.ID, err)
+		resp["sync_state_error"] = err.Error()
+	}
+
+	return c.Status(fiber.StatusOK).JSON(resp)
 }

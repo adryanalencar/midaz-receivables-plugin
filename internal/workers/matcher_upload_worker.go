@@ -65,7 +65,11 @@ func (w *MatcherUploadWorker) runCycle(ctx context.Context) {
 		Limit:      w.cfg.WorkerBatchLimit,
 	})
 	if err != nil {
-		log.Printf("[MatcherUploadWorker] cycle error: %v", err)
+		if count > 0 {
+			log.Printf("[MatcherUploadWorker] uploaded %d receivables to Matcher 6 with errors: %v", count, err)
+		} else {
+			log.Printf("[MatcherUploadWorker] cycle error: %v", err)
+		}
 		return
 	}
 	if count > 0 {
