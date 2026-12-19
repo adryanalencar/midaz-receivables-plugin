@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import PropTypes from 'prop-types';
 
 // @mui
 import Box from '@mui/material/Box';
@@ -11,57 +12,79 @@ import DialogTitle from '@mui/material/DialogTitle';
 import DialogContent from '@mui/material/DialogContent';
 import DialogActions from '@mui/material/DialogActions';
 import TextField from '@mui/material/TextField';
+import Alert from '@mui/material/Alert';
+import CircularProgress from '@mui/material/CircularProgress';
 
 // @project
 import { BentoCard, StatusBadge } from '@/components/alignly';
-import { receivablesApi } from '@/api/receivablesApi';
+import DataState from '@/components/DataState';
+import { receivablesApi, API_BASE_URL } from '@/api/receivablesApi';
+import { describeApiError } from '@/api/apiError';
+import { formatDate } from '@/utils/formatters';
 
 // @assets
-import {
-  IconPlus,
-  IconBuildingBank,
-  IconWallet,
-  IconArrowsExchange
-} from '@tabler/icons-react';
+import { IconPlus, IconBuildingBank, IconWallet, IconArrowsExchange, IconCalendar } from '@tabler/icons-react';
 
 /***************************  RECEIVABLES ACCOUNTS & CLEARING VIEW  ***************************/
 
 export default function AccountsView() {
   const [accounts, setAccounts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [openModal, setOpenModal] = useState(false);
 
   // Form state
   const [accountAlias, setAccountAlias] = useState('');
   const [checkingAlias, setCheckingAlias] = useState('');
   const [accountName, setAccountName] = useState('');
-  const [clearingAlias, setClearingAlias] = useState('SumUp Pagamentos');
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState(null);
 
-  const loadAccounts = async () => {
-    const data = await receivablesApi.getAccounts();
-    setAccounts(data || []);
-  };
+  const loadAccounts = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setAccounts(await receivablesApi.getAccounts());
+    } catch (err) {
+      setAccounts([]);
+      setError(describeApiError(err, API_BASE_URL));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     loadAccounts();
-  }, []);
+  }, [loadAccounts]);
 
-  const handleCreate = async () => {
-    if (!accountAlias || !checkingAlias) return;
-    await receivablesApi.createAccount({
-      account_alias: accountAlias,
-      checking_account_alias: checkingAlias,
-      name: accountName || accountAlias,
-      clearing_account_alias: clearingAlias
-    });
+  const closeModal = () => {
+    if (creating) return;
     setOpenModal(false);
-    setAccountAlias('');
-    setCheckingAlias('');
-    setAccountName('');
-    loadAccounts();
+    setCreateError(null);
   };
 
-  const formatCurrency = (val) =>
-    new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
+  const handleCreate = async () => {
+    if (!accountName || !accountAlias) return;
+    setCreating(true);
+    setCreateError(null);
+    try {
+      await receivablesApi.createAccount({
+        name: accountName,
+        alias: accountAlias,
+        defaultCheckingAccountAlias: checkingAlias || undefined
+      });
+      setOpenModal(false);
+      setAccountAlias('');
+      setCheckingAlias('');
+      setAccountName('');
+      loadAccounts();
+    } catch (err) {
+      // A carteira NÃO foi criada: mantém o formulário aberto e mostra o erro real
+      setCreateError(describeApiError(err, API_BASE_URL));
+    } finally {
+      setCreating(false);
+    }
+  };
 
   return (
     <Box sx={{ pb: 6 }}>
@@ -107,112 +130,93 @@ export default function AccountsView() {
         </Button>
       </Stack>
 
-      {/* Grid of Accounts (3 cards per row on desktop/laptop) */}
-      <Grid container spacing={3}>
-        {accounts.map((acc) => (
-          <Grid size={{ xs: 12, sm: 6, lg: 4 }} key={acc.id}>
-            <BentoCard
-              variant="white"
-              sx={{
-                p: 3.5,
-                height: '100%',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between'
-              }}
-            >
-              <Box>
-                <Stack direction="row" justifyContent="space-between" alignItems="flex-start" sx={{ mb: 2 }}>
-                  <Stack direction="row" spacing={1.5} alignItems="center">
-                    <Box
-                      sx={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: '12px',
-                        bgcolor: '#1D1D1D',
-                        color: '#F0FD63',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontWeight: 700,
-                        fontSize: '13px'
-                      }}
-                    >
-                      <IconWallet size={22} />
-                    </Box>
-                    <Box>
-                      <Typography
-                        sx={{
-                          fontFamily: "'Plus Jakarta Sans', sans-serif",
-                          fontWeight: 700,
-                          fontSize: '16px',
-                          color: '#1D1D1D'
-                        }}
-                      >
-                        {acc.name}
-                      </Typography>
-                      <Typography sx={{ fontSize: '11px', color: '#919EAB' }}>
-                        Carteira Ativa de Maquininhas
-                      </Typography>
-                    </Box>
-                  </Stack>
-                  <StatusBadge variant="lime">
-                    Ativa
-                  </StatusBadge>
-                </Stack>
-
-                {/* Account Details Box */}
-                <Box sx={{ p: 2, borderRadius: '14px', bgcolor: '#F3F3F3', mb: 2.5 }}>
-                  <Stack spacing={1.2}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <IconBuildingBank size={15} color="#666666" />
-                        <Typography sx={{ fontSize: '12px', color: '#666666' }}>Conta de Depósito:</Typography>
-                      </Stack>
-                      <Typography sx={{ fontSize: '12px', fontWeight: 600, color: '#1D1D1D' }}>
-                        Banco Itaú PJ
-                      </Typography>
-                    </Box>
-
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <IconArrowsExchange size={15} color="#666666" />
-                        <Typography sx={{ fontSize: '12px', color: '#666666' }}>Operadora Principal:</Typography>
-                      </Stack>
-                      <Typography sx={{ fontSize: '12px', fontWeight: 600, color: '#15803d' }}>
-                        SumUp / Aditum
-                      </Typography>
-                    </Box>
-                  </Stack>
-                </Box>
-              </Box>
-
-              <Stack
-                direction="row"
-                justifyContent="space-between"
-                alignItems="center"
-                sx={{ pt: 2, borderTop: '1px solid #E8E8E8' }}
+      <DataState
+        loading={loading}
+        error={error}
+        empty={accounts.length === 0}
+        onRetry={loadAccounts}
+        emptyTitle="Nenhuma carteira cadastrada"
+        emptyDescription="Cadastre uma carteira de recebíveis para começar a acompanhar as vendas no cartão."
+      >
+        {/* Grid of Accounts (3 cards per row on desktop/laptop) */}
+        <Grid container spacing={3}>
+          {accounts.map((acc) => (
+            <Grid size={{ xs: 12, sm: 6, lg: 4 }} key={acc.id}>
+              <BentoCard
+                variant="white"
+                sx={{
+                  p: 3.5,
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between'
+                }}
               >
                 <Box>
-                  <Typography sx={{ fontSize: '11px', color: '#919EAB' }}>Saldo Bruto a Receber</Typography>
-                  <Typography sx={{ fontSize: '18px', fontWeight: 700, color: '#1D1D1D' }}>
-                    {formatCurrency(acc.balance)}
-                  </Typography>
-                </Box>
+                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start" sx={{ mb: 2 }}>
+                    <Stack direction="row" spacing={1.5} alignItems="center">
+                      <Box
+                        sx={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: '12px',
+                          bgcolor: '#1D1D1D',
+                          color: '#F0FD63',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontWeight: 700,
+                          fontSize: '13px'
+                        }}
+                      >
+                        <IconWallet size={22} />
+                      </Box>
+                      <Box>
+                        <Typography
+                          sx={{
+                            fontFamily: "'Plus Jakarta Sans', sans-serif",
+                            fontWeight: 700,
+                            fontSize: '16px',
+                            color: '#1D1D1D'
+                          }}
+                        >
+                          {acc.name}
+                        </Typography>
+                        <Typography sx={{ fontSize: '11px', color: '#919EAB' }}>{acc.accountAlias}</Typography>
+                      </Box>
+                    </Stack>
+                    <StatusBadge variant={acc.status === 'ACTIVE' ? 'lime' : 'neutral'}>
+                      {acc.status === 'ACTIVE' ? 'Ativa' : acc.status || 'Sem status'}
+                    </StatusBadge>
+                  </Stack>
 
-                <StatusBadge variant="lime">
-                  100% Conciliado
-                </StatusBadge>
-              </Stack>
-            </BentoCard>
-          </Grid>
-        ))}
-      </Grid>
+                  {/* Account Details Box */}
+                  <Box sx={{ p: 2, borderRadius: '14px', bgcolor: '#F3F3F3' }}>
+                    <Stack spacing={1.2}>
+                      <DetailRow
+                        icon={<IconBuildingBank size={15} color="#666666" />}
+                        label="Conta de Depósito:"
+                        value={acc.checkingAccountAlias}
+                      />
+                      <DetailRow
+                        icon={<IconArrowsExchange size={15} color="#666666" />}
+                        label="Conta de Origem Externa:"
+                        value={acc.externalAccountAlias}
+                      />
+                      <DetailRow icon={<IconCalendar size={15} color="#666666" />} label="Criada em:" value={formatDate(acc.createdAt)} />
+                    </Stack>
+                  </Box>
+                </Box>
+              </BentoCard>
+            </Grid>
+          ))}
+        </Grid>
+      </DataState>
 
       {/* Create Account Modal */}
       <Dialog
         open={openModal}
-        onClose={() => setOpenModal(false)}
+        onClose={closeModal}
         maxWidth="xs"
         fullWidth
         slotProps={{
@@ -231,27 +235,31 @@ export default function AccountsView() {
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2.5} sx={{ mt: 1 }}>
+            {createError && <Alert severity="error">{createError}</Alert>}
+
             <TextField
               label="Nome Amigável da Carteira"
               placeholder="Ex: Vendas Filial Centro"
               value={accountName}
               onChange={(e) => setAccountName(e.target.value)}
+              required
               fullWidth
               size="small"
             />
 
             <TextField
               label="Código Interno da Carteira"
-              placeholder="Ex: filial_centro_recebiveis"
+              placeholder="Ex: @filial_centro/receivables"
               value={accountAlias}
               onChange={(e) => setAccountAlias(e.target.value)}
+              required
               fullWidth
               size="small"
             />
 
             <TextField
               label="Conta Corrente de Depósito"
-              placeholder="Ex: Banco Itaú Ag 0812 CC 18920-4"
+              placeholder="Ex: @filial_centro/checking"
               value={checkingAlias}
               onChange={(e) => setCheckingAlias(e.target.value)}
               fullWidth
@@ -260,16 +268,14 @@ export default function AccountsView() {
           </Stack>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 3 }}>
-          <Button
-            onClick={() => setOpenModal(false)}
-            sx={{ borderRadius: '9999px', color: '#666666' }}
-          >
+          <Button onClick={closeModal} disabled={creating} sx={{ borderRadius: '9999px', color: '#666666' }}>
             Cancelar
           </Button>
           <Button
             variant="contained"
             onClick={handleCreate}
-            disabled={!accountAlias || !checkingAlias}
+            disabled={creating || !accountName || !accountAlias}
+            startIcon={creating ? <CircularProgress size={14} color="inherit" /> : null}
             sx={{
               borderRadius: '9999px',
               bgcolor: '#1D1D1D',
@@ -278,10 +284,30 @@ export default function AccountsView() {
               '&:hover': { bgcolor: '#000000' }
             }}
           >
-            Criar Carteira
+            {creating ? 'Criando...' : 'Criar Carteira'}
           </Button>
         </DialogActions>
       </Dialog>
     </Box>
   );
 }
+
+function DetailRow({ icon, label, value }) {
+  return (
+    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ flexShrink: 0 }}>
+        {icon}
+        <Typography sx={{ fontSize: '12px', color: '#666666' }}>{label}</Typography>
+      </Stack>
+      <Typography sx={{ fontSize: '12px', fontWeight: 600, color: '#1D1D1D', textAlign: 'right', wordBreak: 'break-all' }}>
+        {value || '—'}
+      </Typography>
+    </Box>
+  );
+}
+
+DetailRow.propTypes = {
+  icon: PropTypes.node,
+  label: PropTypes.string,
+  value: PropTypes.string
+};
