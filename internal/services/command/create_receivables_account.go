@@ -20,9 +20,9 @@ var (
 type CreateReceivablesAccountInput struct {
 	OrganizationID              string         `json:"organizationId"`
 	LedgerID                    string         `json:"ledgerId"`
-	ParentAccountID             *string        `json:"parentAccountId,omitempty"`    // Mother Account ID in Midaz (CNPJ Master)
-	MotherAccountAlias          string         `json:"motherAccountAlias,omitempty"` // e.g. "@merchant_alpha"
-	Alias                       string         `json:"alias"`                        // e.g. "@merchant_alpha/receivables"
+	ParentAccountID             *string        `json:"parentAccountId,omitempty"`      // Mother Account ID in Midaz (CNPJ Master)
+	MotherAccountAlias          string         `json:"motherAccountAlias,omitempty"`   // e.g. "@merchant_alpha"
+	Alias                       string         `json:"alias"`                          // e.g. "@merchant_alpha/receivables"
 	ExternalAccountAlias        string         `json:"externalAccountAlias,omitempty"` // Chosen Midaz external clearing account
 	Name                        string         `json:"name"`
 	CNPJ                        string         `json:"cnpj"`
@@ -31,16 +31,14 @@ type CreateReceivablesAccountInput struct {
 }
 
 type CreateReceivablesAccountHandler struct {
-	repo          domain.IReceivablesRepository
-	midazClient   domain.IMidazLedgerClient
-	matcherClient domain.IMatcherClient
-	cfg           *bootstrap.Config
+	repo        domain.IReceivablesRepository
+	midazClient domain.IMidazLedgerClient
+	cfg         *bootstrap.Config
 }
 
 func NewCreateReceivablesAccountHandler(
 	repo domain.IReceivablesRepository,
 	midazClient domain.IMidazLedgerClient,
-	matcherClient domain.IMatcherClient,
 	cfg ...*bootstrap.Config,
 ) *CreateReceivablesAccountHandler {
 	var config *bootstrap.Config
@@ -48,10 +46,9 @@ func NewCreateReceivablesAccountHandler(
 		config = cfg[0]
 	}
 	return &CreateReceivablesAccountHandler{
-		repo:          repo,
-		midazClient:   midazClient,
-		matcherClient: matcherClient,
-		cfg:           config,
+		repo:        repo,
+		midazClient: midazClient,
+		cfg:         config,
 	}
 }
 
@@ -99,15 +96,6 @@ func (h *CreateReceivablesAccountHandler) Execute(ctx context.Context, input Cre
 	// 3. Provision Tariff/Fee Subaccount in Midaz (@<merchant>/receivables/fees)
 	_, _ = h.midazClient.CreateAccount(ctx, input.OrganizationID, input.LedgerID, feeAlias, input.Name+" - Tariffs & Deductions", "deposit", subParentID)
 
-	// 4. Ensure dedicated tenant Context in Matcher 6 if matcher client is configured
-	matcherContextID := ""
-	if h.matcherClient != nil {
-		ctxID, _, _, err := h.matcherClient.EnsureContextAndSources(ctx)
-		if err == nil {
-			matcherContextID = ctxID
-		}
-	}
-
 	extAlias := strings.TrimSpace(input.ExternalAccountAlias)
 	if extAlias == "" {
 		if h.cfg != nil && h.cfg.MidazClearingAccountAlias != "" {
@@ -132,7 +120,6 @@ func (h *CreateReceivablesAccountHandler) Execute(ctx context.Context, input Cre
 		MDRRevenueAccountAlias: mdrAlias,
 		FeeAccountAlias:        feeAlias,
 		CheckingAccountAlias:   checkingAlias,
-		MatcherContextID:       matcherContextID,
 		Name:                   input.Name,
 		Status:                 "ACTIVE",
 		CreatedAt:              now,

@@ -11,8 +11,9 @@ func NewRouter(
 	manifestHandler *ManifestHandler,
 	accountHandler *AccountHandler,
 	connectionHandler *ConnectionHandler,
-	matcherWebhookHandler *MatcherWebhookHandler,
+	settlementHandler *SettlementHandler,
 	acquirerWebhookHandler *AcquirerWebhookHandler,
+	internalAPIToken string,
 ) *fiber.App {
 	app := fiber.New(fiber.Config{
 		DisableStartupMessage: true,
@@ -22,7 +23,7 @@ func NewRouter(
 	app.Use(recover.New())
 	app.Use(cors.New(cors.Config{
 		AllowOrigins: "*",
-		AllowHeaders: "Origin, Content-Type, Accept, Authorization, X-Webhook-Secret",
+		AllowHeaders: "Origin, Content-Type, Accept, Authorization, X-Webhook-Secret, X-Internal-Token",
 	}))
 
 	// Health and readiness probes
@@ -63,11 +64,19 @@ func NewRouter(
 	connections := v1.Group("/connections")
 	connections.Post("/:id/sync", connectionHandler.SyncConnection)
 
+	// Installments across all receivables accounts (read by the external reconciler)
+	if settlementHandler != nil {
+		v1.Get("/installments", settlementHandler.ListInstallments)
+	}
+
+	// Internal endpoints for the external reconciler (shared-token protected)
+	internal := v1.Group("/internal", RequireInternalToken(internalAPIToken))
+	if settlementHandler != nil {
+		internal.Post("/settlements", settlementHandler.SettleDeposit)
+	}
+
 	// Webhook endpoints
 	webhooks := v1.Group("/webhooks")
-	if matcherWebhookHandler != nil {
-		webhooks.Post("/matcher", matcherWebhookHandler.HandleMatcherWebhook)
-	}
 	if acquirerWebhookHandler != nil {
 		webhooks.Post("/sumup/:connection_id", acquirerWebhookHandler.HandleSumUpWebhook)
 		webhooks.Post("/pagbank/:connection_id", acquirerWebhookHandler.HandlePagBankWebhook)

@@ -58,6 +58,9 @@ func (c *OpenFinanceClient) MarkTransactionProcessed(ctx context.Context, bankTx
 		return fmt.Errorf("openfinance_client: failed to create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.cfg.OpenFinanceInternalAPIToken != "" {
+		req.Header.Set("X-Internal-Token", c.cfg.OpenFinanceInternalAPIToken)
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

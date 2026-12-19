@@ -36,7 +36,7 @@ func (r *Repository) CreateReceivablesAccount(ctx context.Context, account *doma
 	account.CreatedAt = now
 	account.UpdatedAt = now
 
-	var motherAliasVal, extAliasVal, mdrAliasVal, feeAliasVal, matcherCtxVal *string
+	var motherAliasVal, extAliasVal, mdrAliasVal, feeAliasVal *string
 	if account.MotherAccountAlias != "" {
 		motherAliasVal = &account.MotherAccountAlias
 	}
@@ -49,22 +49,19 @@ func (r *Repository) CreateReceivablesAccount(ctx context.Context, account *doma
 	if account.FeeAccountAlias != "" {
 		feeAliasVal = &account.FeeAccountAlias
 	}
-	if account.MatcherContextID != "" {
-		matcherCtxVal = &account.MatcherContextID
-	}
 
 	query := `
 		INSERT INTO receivables_accounts (
 			id, organization_id, ledger_id, midaz_account_id, parent_account_id,
 			mother_account_alias, account_alias, external_account_alias, mdr_revenue_account_alias, fee_account_alias, checking_account_alias,
-			matcher_context_id, name, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			name, status, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 	`
 
 	_, err := r.db.ExecContext(ctx, query,
 		account.ID, account.OrganizationID, account.LedgerID, account.MidazAccountID, account.ParentAccountID,
 		motherAliasVal, account.AccountAlias, extAliasVal, mdrAliasVal, feeAliasVal, account.CheckingAccountAlias,
-		matcherCtxVal, account.Name, account.Status, account.CreatedAt, account.UpdatedAt,
+		account.Name, account.Status, account.CreatedAt, account.UpdatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("repository: failed to insert receivables account: %w", err)
@@ -78,18 +75,18 @@ func (r *Repository) FindReceivablesAccountByID(ctx context.Context, id string) 
 	query := `
 		SELECT id, organization_id, ledger_id, midaz_account_id, parent_account_id,
 		       mother_account_alias, account_alias, external_account_alias, mdr_revenue_account_alias, fee_account_alias, checking_account_alias,
-		       matcher_context_id, name, status, created_at, updated_at
+		       name, status, created_at, updated_at
 		FROM receivables_accounts
 		WHERE id = $1
 	`
 
 	var acc domain.ReceivablesAccount
-	var parentID, motherAlias, extAlias, mdrAlias, feeAlias, matcherCtx sql.NullString
+	var parentID, motherAlias, extAlias, mdrAlias, feeAlias sql.NullString
 
 	err := r.db.QueryRowContext(ctx, query, id).Scan(
 		&acc.ID, &acc.OrganizationID, &acc.LedgerID, &acc.MidazAccountID, &parentID,
 		&motherAlias, &acc.AccountAlias, &extAlias, &mdrAlias, &feeAlias, &acc.CheckingAccountAlias,
-		&matcherCtx, &acc.Name, &acc.Status, &acc.CreatedAt, &acc.UpdatedAt,
+		&acc.Name, &acc.Status, &acc.CreatedAt, &acc.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -113,9 +110,6 @@ func (r *Repository) FindReceivablesAccountByID(ctx context.Context, id string) 
 	if feeAlias.Valid {
 		acc.FeeAccountAlias = feeAlias.String
 	}
-	if matcherCtx.Valid {
-		acc.MatcherContextID = matcherCtx.String
-	}
 
 	return &acc, nil
 }
@@ -125,18 +119,18 @@ func (r *Repository) FindReceivablesAccountByAlias(ctx context.Context, alias st
 	query := `
 		SELECT id, organization_id, ledger_id, midaz_account_id, parent_account_id,
 		       mother_account_alias, account_alias, external_account_alias, mdr_revenue_account_alias, fee_account_alias, checking_account_alias,
-		       matcher_context_id, name, status, created_at, updated_at
+		       name, status, created_at, updated_at
 		FROM receivables_accounts
 		WHERE account_alias = $1
 	`
 
 	var acc domain.ReceivablesAccount
-	var parentID, motherAlias, extAlias, mdrAlias, feeAlias, matcherCtx sql.NullString
+	var parentID, motherAlias, extAlias, mdrAlias, feeAlias sql.NullString
 
 	err := r.db.QueryRowContext(ctx, query, alias).Scan(
 		&acc.ID, &acc.OrganizationID, &acc.LedgerID, &acc.MidazAccountID, &parentID,
 		&motherAlias, &acc.AccountAlias, &extAlias, &mdrAlias, &feeAlias, &acc.CheckingAccountAlias,
-		&matcherCtx, &acc.Name, &acc.Status, &acc.CreatedAt, &acc.UpdatedAt,
+		&acc.Name, &acc.Status, &acc.CreatedAt, &acc.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -160,9 +154,6 @@ func (r *Repository) FindReceivablesAccountByAlias(ctx context.Context, alias st
 	if feeAlias.Valid {
 		acc.FeeAccountAlias = feeAlias.String
 	}
-	if matcherCtx.Valid {
-		acc.MatcherContextID = matcherCtx.String
-	}
 
 	return &acc, nil
 }
@@ -172,7 +163,7 @@ func (r *Repository) ListReceivablesAccounts(ctx context.Context) ([]domain.Rece
 	query := `
 		SELECT id, organization_id, ledger_id, midaz_account_id, parent_account_id,
 		       mother_account_alias, account_alias, external_account_alias, mdr_revenue_account_alias, fee_account_alias, checking_account_alias,
-		       matcher_context_id, name, status, created_at, updated_at
+		       name, status, created_at, updated_at
 		FROM receivables_accounts
 		ORDER BY created_at DESC
 	`
@@ -186,12 +177,12 @@ func (r *Repository) ListReceivablesAccounts(ctx context.Context) ([]domain.Rece
 	var accounts []domain.ReceivablesAccount
 	for rows.Next() {
 		var acc domain.ReceivablesAccount
-		var parentID, motherAlias, extAlias, mdrAlias, feeAlias, matcherCtx sql.NullString
+		var parentID, motherAlias, extAlias, mdrAlias, feeAlias sql.NullString
 
 		if err := rows.Scan(
 			&acc.ID, &acc.OrganizationID, &acc.LedgerID, &acc.MidazAccountID, &parentID,
 			&motherAlias, &acc.AccountAlias, &extAlias, &mdrAlias, &feeAlias, &acc.CheckingAccountAlias,
-			&matcherCtx, &acc.Name, &acc.Status, &acc.CreatedAt, &acc.UpdatedAt,
+			&acc.Name, &acc.Status, &acc.CreatedAt, &acc.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("repository: failed to scan account row: %w", err)
 		}
@@ -210,9 +201,6 @@ func (r *Repository) ListReceivablesAccounts(ctx context.Context) ([]domain.Rece
 		}
 		if feeAlias.Valid {
 			acc.FeeAccountAlias = feeAlias.String
-		}
-		if matcherCtx.Valid {
-			acc.MatcherContextID = matcherCtx.String
 		}
 
 		accounts = append(accounts, acc)
@@ -574,7 +562,7 @@ func (r *Repository) FindInstallmentByReceivableCode(ctx context.Context, acquir
 		       gross_amount, mdr_fee, net_amount,
 		       expected_settlement_date, actual_settlement_date, status,
 		       midaz_receivable_tx_id, midaz_settlement_tx_id,
-		       matcher_record_id, matcher_run_id,
+		       reconciliation_id,
 		       created_at, updated_at
 		FROM receivables_installments
 		WHERE acquirer = $1 AND nsu = $2 AND installment_number = $3
@@ -582,7 +570,7 @@ func (r *Repository) FindInstallmentByReceivableCode(ctx context.Context, acquir
 
 	var inst domain.Installment
 	var actualSettlementDate sql.NullTime
-	var midazRecTxID, midazSettleTxID, matcherRecordID, matcherRunID sql.NullString
+	var midazRecTxID, midazSettleTxID, reconciliationID sql.NullString
 
 	err := r.db.QueryRowContext(ctx, query, acquirer, nsu, installmentNumber).Scan(
 		&inst.ID, &inst.SaleID, &inst.ConnectionID, &inst.ReceivablesAccountID,
@@ -590,7 +578,7 @@ func (r *Repository) FindInstallmentByReceivableCode(ctx context.Context, acquir
 		&inst.GrossAmount, &inst.MDRFee, &inst.NetAmount,
 		&inst.ExpectedSettlementDate, &actualSettlementDate, &inst.Status,
 		&midazRecTxID, &midazSettleTxID,
-		&matcherRecordID, &matcherRunID,
+		&reconciliationID,
 		&inst.CreatedAt, &inst.UpdatedAt,
 	)
 	if err != nil {
@@ -609,99 +597,11 @@ func (r *Repository) FindInstallmentByReceivableCode(ctx context.Context, acquir
 	if midazSettleTxID.Valid {
 		inst.MidazSettlementTxID = &midazSettleTxID.String
 	}
-	if matcherRecordID.Valid {
-		inst.MatcherRecordID = &matcherRecordID.String
-	}
-	if matcherRunID.Valid {
-		inst.MatcherRunID = &matcherRunID.String
+	if reconciliationID.Valid {
+		inst.ReconciliationID = &reconciliationID.String
 	}
 
 	return &inst, nil
-}
-
-// ListPendingInstallmentsForMatcher lists pending installments within a settlement window.
-func (r *Repository) ListPendingInstallmentsForMatcher(ctx context.Context, windowStart, windowEnd time.Time, limit int) ([]domain.Installment, error) {
-	query := `
-		SELECT id, sale_id, connection_id, receivables_account_id,
-		       acquirer, nsu, installment_number,
-		       gross_amount, mdr_fee, net_amount,
-		       expected_settlement_date, actual_settlement_date, status,
-		       midaz_receivable_tx_id, midaz_settlement_tx_id,
-		       matcher_record_id, matcher_run_id,
-		       created_at, updated_at
-		FROM receivables_installments
-		WHERE status = 'PENDING_SETTLEMENT'
-		  AND expected_settlement_date BETWEEN $1 AND $2
-		ORDER BY expected_settlement_date ASC
-		LIMIT $3
-	`
-
-	rows, err := r.db.QueryContext(ctx, query, windowStart, windowEnd, limit)
-	if err != nil {
-		return nil, fmt.Errorf("repository: failed to query pending installments for matcher: %w", err)
-	}
-	defer rows.Close()
-
-	var installments []domain.Installment
-	for rows.Next() {
-		var inst domain.Installment
-		var actualSettlementDate sql.NullTime
-		var midazRecTxID, midazSettleTxID, matcherRecordID, matcherRunID sql.NullString
-
-		if err := rows.Scan(
-			&inst.ID, &inst.SaleID, &inst.ConnectionID, &inst.ReceivablesAccountID,
-			&inst.Acquirer, &inst.NSU, &inst.InstallmentNumber,
-			&inst.GrossAmount, &inst.MDRFee, &inst.NetAmount,
-			&inst.ExpectedSettlementDate, &actualSettlementDate, &inst.Status,
-			&midazRecTxID, &midazSettleTxID,
-			&matcherRecordID, &matcherRunID,
-			&inst.CreatedAt, &inst.UpdatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("repository: failed to scan installment: %w", err)
-		}
-
-		if actualSettlementDate.Valid {
-			inst.ActualSettlementDate = &actualSettlementDate.Time
-		}
-		if midazRecTxID.Valid {
-			inst.MidazReceivableTxID = &midazRecTxID.String
-		}
-		if midazSettleTxID.Valid {
-			inst.MidazSettlementTxID = &midazSettleTxID.String
-		}
-		if matcherRecordID.Valid {
-			inst.MatcherRecordID = &matcherRecordID.String
-		}
-		if matcherRunID.Valid {
-			inst.MatcherRunID = &matcherRunID.String
-		}
-
-		installments = append(installments, inst)
-	}
-
-	return installments, rows.Err()
-}
-
-// MarkInstallmentUploadedToMatcher tags the installment with the Matcher record reference.
-func (r *Repository) MarkInstallmentUploadedToMatcher(ctx context.Context, installmentID, matcherRecordID string) error {
-	query := `
-		UPDATE receivables_installments
-		SET matcher_record_id = $2,
-		    updated_at = NOW()
-		WHERE id = $1
-	`
-
-	res, err := r.db.ExecContext(ctx, query, installmentID, matcherRecordID)
-	if err != nil {
-		return fmt.Errorf("repository: failed to update matcher record id: %w", err)
-	}
-
-	rows, err := res.RowsAffected()
-	if err != nil || rows == 0 {
-		return ErrInstallmentNotFound
-	}
-
-	return nil
 }
 
 // UpdateInstallmentReceivableTxID links the initial D+0 Midaz transaction ID to the installment.
@@ -727,18 +627,18 @@ func (r *Repository) UpdateInstallmentReceivableTxID(ctx context.Context, instal
 }
 
 // MarkInstallmentReconciled flags the installment as reconciled and links the settlement transaction.
-func (r *Repository) MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, matcherRunID string, settlementDate time.Time) error {
+func (r *Repository) MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, reconciliationID string, settlementDate time.Time) error {
 	query := `
 		UPDATE receivables_installments
 		SET status = 'RECONCILED',
 		    midaz_settlement_tx_id = $2,
-		    matcher_run_id = $3,
+		    reconciliation_id = $3,
 		    actual_settlement_date = $4,
 		    updated_at = NOW()
 		WHERE id = $1
 	`
 
-	res, err := r.db.ExecContext(ctx, query, installmentID, midazSettlementTxID, matcherRunID, settlementDate)
+	res, err := r.db.ExecContext(ctx, query, installmentID, midazSettlementTxID, reconciliationID, settlementDate)
 	if err != nil {
 		return fmt.Errorf("repository: failed to mark installment reconciled: %w", err)
 	}
@@ -757,9 +657,11 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 	var args []any
 	argID := 1
 
-	conditions = append(conditions, fmt.Sprintf("receivables_account_id = $%d", argID))
-	args = append(args, filter.ReceivablesAccountID)
-	argID++
+	if filter.ReceivablesAccountID != "" {
+		conditions = append(conditions, fmt.Sprintf("receivables_account_id = $%d", argID))
+		args = append(args, filter.ReceivablesAccountID)
+		argID++
+	}
 
 	if filter.Acquirer != nil {
 		conditions = append(conditions, fmt.Sprintf("acquirer = $%d", argID))
@@ -794,19 +696,24 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 		offset = filter.Offset
 	}
 
+	whereClause := ""
+	if len(conditions) > 0 {
+		whereClause = "WHERE " + strings.Join(conditions, " AND ")
+	}
+
 	query := fmt.Sprintf(`
 		SELECT id, sale_id, connection_id, receivables_account_id,
 		       acquirer, nsu, installment_number,
 		       gross_amount, mdr_fee, net_amount,
 		       expected_settlement_date, actual_settlement_date, status,
 		       midaz_receivable_tx_id, midaz_settlement_tx_id,
-		       matcher_record_id, matcher_run_id,
+		       reconciliation_id,
 		       created_at, updated_at
 		FROM receivables_installments
-		WHERE %s
+		%s
 		ORDER BY expected_settlement_date ASC
 		LIMIT $%d OFFSET $%d
-	`, strings.Join(conditions, " AND "), argID, argID+1)
+	`, whereClause, argID, argID+1)
 
 	args = append(args, limit, offset)
 
@@ -820,7 +727,7 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 	for rows.Next() {
 		var inst domain.Installment
 		var actualSettlementDate sql.NullTime
-		var midazRecTxID, midazSettleTxID, matcherRecordID, matcherRunID sql.NullString
+		var midazRecTxID, midazSettleTxID, reconciliationID sql.NullString
 
 		if err := rows.Scan(
 			&inst.ID, &inst.SaleID, &inst.ConnectionID, &inst.ReceivablesAccountID,
@@ -828,7 +735,7 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 			&inst.GrossAmount, &inst.MDRFee, &inst.NetAmount,
 			&inst.ExpectedSettlementDate, &actualSettlementDate, &inst.Status,
 			&midazRecTxID, &midazSettleTxID,
-			&matcherRecordID, &matcherRunID,
+			&reconciliationID,
 			&inst.CreatedAt, &inst.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("repository: failed to scan calendar installment: %w", err)
@@ -843,11 +750,8 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 		if midazSettleTxID.Valid {
 			inst.MidazSettlementTxID = &midazSettleTxID.String
 		}
-		if matcherRecordID.Valid {
-			inst.MatcherRecordID = &matcherRecordID.String
-		}
-		if matcherRunID.Valid {
-			inst.MatcherRunID = &matcherRunID.String
+		if reconciliationID.Valid {
+			inst.ReconciliationID = &reconciliationID.String
 		}
 
 		installments = append(installments, inst)

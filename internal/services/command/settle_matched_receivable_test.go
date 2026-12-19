@@ -97,20 +97,19 @@ func TestSettleMatchedReceivableHandler_Execute(t *testing.T) {
 		err := handler.Execute(context.Background(), SettleMatchedReceivableInput{
 			OrganizationID:           "org_1",
 			LedgerID:                 "led_1",
-			MatchID:                  "match_abc_123",
-			MatcherRunID:             "run_101",
+			ReconciliationID:         "run_101",
 			BankTransactionID:        "OFP-SICREDI-BANKTX-9988",
 			TargetOpenFinanceAccount: "@merchant_z/bank_sicredi",
 			TotalDepositAmount:       decimal.NewFromFloat(250.10),
 			SettlementDate:           settleDate,
 			Items: []MatchedReceivableItem{
 				{
-					SourceARecordID: "REC-SUMUP-SUMUP_NSU_100-1",
-					Amount:          decimal.NewFromFloat(200.00),
+					ReceivableCode: "REC-SUMUP-SUMUP_NSU_100-1",
+					Amount:         decimal.NewFromFloat(200.00),
 				},
 				{
-					SourceARecordID: "REC-PAGBANK-PAGBANK_NSU_200-1",
-					Amount:          decimal.NewFromFloat(100.00),
+					ReceivableCode: "REC-PAGBANK-PAGBANK_NSU_200-1",
+					Amount:         decimal.NewFromFloat(100.00),
 				},
 			},
 			Deductions: []SettlementDeductionItem{
@@ -151,7 +150,7 @@ func TestSettleMatchedReceivableHandler_Execute(t *testing.T) {
 			BankTransactionID: "OFP-SICREDI-ALREADY",
 			Items: []MatchedReceivableItem{
 				{
-					SourceARecordID: "REC-SUMUP-NSU_DONE-1",
+					ReceivableCode: "REC-SUMUP-NSU_DONE-1",
 				},
 			},
 		})

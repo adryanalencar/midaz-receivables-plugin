@@ -33,10 +33,10 @@ func (s *Service) Run() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// 1. Start Background Upload Worker
+	// 1. Start optional background worker
 	if s.Worker != nil {
 		s.Worker.Start(ctx)
-		s.Logger.Infof("Background Matcher upload worker started")
+		s.Logger.Infof("Background worker started")
 	}
 
 	// 2. Graceful shutdown signal channel

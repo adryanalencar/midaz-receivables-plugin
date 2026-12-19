@@ -65,16 +65,10 @@ func (m *MockRepo) FindSaleByNSU(ctx context.Context, connectionID, nsu string) 
 func (m *MockRepo) FindInstallmentByReceivableCode(ctx context.Context, acquirer domain.AcquirerType, nsu string, installmentNumber int) (*domain.Installment, error) {
 	return nil, nil
 }
-func (m *MockRepo) ListPendingInstallmentsForMatcher(ctx context.Context, windowStart, windowEnd time.Time, limit int) ([]domain.Installment, error) {
-	return nil, nil
-}
-func (m *MockRepo) MarkInstallmentUploadedToMatcher(ctx context.Context, installmentID, matcherRecordID string) error {
-	return nil
-}
 func (m *MockRepo) UpdateInstallmentReceivableTxID(ctx context.Context, installmentID, txID string) error {
 	return nil
 }
-func (m *MockRepo) MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, matcherRunID string, settlementDate time.Time) error {
+func (m *MockRepo) MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, reconciliationID string, settlementDate time.Time) error {
 	return nil
 }
 func (m *MockRepo) GetReceivablesCalendar(ctx context.Context, filter domain.CalendarFilter) ([]domain.Installment, error) {
@@ -125,7 +119,7 @@ func TestRouter_HealthAndManifest(t *testing.T) {
 	accountHandler := NewAccountHandler(cfg, repo, nil, nil, nil)
 	connectionHandler := NewConnectionHandler(cfg, repo, nil, nil, nil, nil)
 
-	app := NewRouter(manifestHandler, accountHandler, connectionHandler, nil, nil)
+	app := NewRouter(manifestHandler, accountHandler, connectionHandler, nil, nil, "")
 
 	t.Run("GET /health", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -167,7 +161,7 @@ func TestRouter_AccountEndpoints(t *testing.T) {
 	accountHandler := NewAccountHandler(cfg, repo, nil, nil, midazClient)
 	connectionHandler := NewConnectionHandler(cfg, repo, nil, nil, nil, nil)
 
-	app := NewRouter(manifestHandler, accountHandler, connectionHandler, nil, nil)
+	app := NewRouter(manifestHandler, accountHandler, connectionHandler, nil, nil, "")
 
 	t.Run("GET /v1/external-accounts", func(t *testing.T) {
 		midazClient.On("ListExternalAccounts", mock.Anything, "org_1", "led_1").
@@ -225,7 +219,7 @@ func TestRouter_AccountEndpoints(t *testing.T) {
 	})
 }
 
-func TestRouter_MatcherWebhookEndpoint(t *testing.T) {
+func TestRouter_InternalSettlementEndpoint(t *testing.T) {
 	cfg := &bootstrap.Config{
 		MidazOrganizationID: "org_1",
 		MidazLedgerID:       "led_1",
@@ -235,22 +229,49 @@ func TestRouter_MatcherWebhookEndpoint(t *testing.T) {
 	manifestHandler := NewManifestHandler(cfg)
 	accountHandler := NewAccountHandler(cfg, repo, nil, nil, nil)
 	connectionHandler := NewConnectionHandler(cfg, repo, nil, nil, nil, nil)
+	settlementHandler := NewSettlementHandler(cfg, repo, nil)
 
-	matcherHandler := NewMatcherWebhookHandler(cfg, nil)
-	app := NewRouter(manifestHandler, accountHandler, connectionHandler, matcherHandler, nil)
+	body, _ := json.Marshal(map[string]any{
+		"bankTransactionId": "OFP-TX-1",
+		"reconciliationId":  "rec_1",
+		"items":             []map[string]any{{"receivableCode": "REC-SUMUP-NSU1-1"}},
+	})
 
-	payload := domain.MatcherWebhookPayload{
-		Event:        "RECONCILIATION_RUN_COMPLETED",
-		RunID:        "run_test_01",
-		MatchesCount: 0,
-		Matches:      []domain.SettlementMatch{},
-	}
-	body, _ := json.Marshal(payload)
+	t.Run("closed when no token is configured", func(t *testing.T) {
+		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "")
+		req := httptest.NewRequest(http.MethodPost, "/v1/internal/settlements", bytes.NewBuffer(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	})
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/webhooks/matcher", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
+	t.Run("rejects wrong token", func(t *testing.T) {
+		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "s3cret")
+		req := httptest.NewRequest(http.MethodPost, "/v1/internal/settlements", bytes.NewBuffer(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(InternalTokenHeader, "wrong")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	})
 
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	t.Run("accepts valid token", func(t *testing.T) {
+		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "s3cret")
+		req := httptest.NewRequest(http.MethodPost, "/v1/internal/settlements", bytes.NewBuffer(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(InternalTokenHeader, "s3cret")
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		// No settlement service wired in this test: the request passes auth and reaches the handler.
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	})
+
+	t.Run("webhook route for the reconciliation engine no longer exists", func(t *testing.T) {
+		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "s3cret")
+		req := httptest.NewRequest(http.MethodPost, "/v1/webhooks/matcher", bytes.NewBuffer([]byte("{}")))
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	})
 }
