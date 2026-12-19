@@ -82,6 +82,16 @@ func TestClient_CreateAccountAndSubAccount(t *testing.T) {
 	})
 }
 
+func TestClient_CheckAccountExistsFindsExternalBRL(t *testing.T) {
+	// @external/BRL is not addressable by /accounts/alias/{alias}; the client must use
+	// /accounts/external/BRL for it.
+	l := NewLedger(t)
+	ok, err := newClient(l).CheckAccountExists(context.Background(), l.OrgID, l.LedgerID, domain.ExternalBRLAccountAlias)
+	if err != nil || !ok {
+		t.Fatalf("%s: want true,nil got %v,%v", domain.ExternalBRLAccountAlias, ok, err)
+	}
+}
+
 func TestClient_EnsureAcquirerInternalAccount(t *testing.T) {
 	l := NewLedger(t)
 	c := newClient(l)
@@ -131,14 +141,15 @@ func TestClient_PendingAndCommit(t *testing.T) {
 	l.Fund(t, src, "100.00")
 
 	id, err := c.PostTransaction(ctx, l.OrgID, l.LedgerID, &domain.MidazTransactionPayload{
-		Description:             "settlement",
-		Code:                    "SET-" + uuid.NewString(),
-		Amount:                  decimal.RequireFromString("50.00"),
-		SourceAccountAlias:      src,
-		DestinationAccountAlias: dst,
-		FeeAmount:               decimal.RequireFromString("1.50"),
-		FeeAccountAlias:         fee,
-		Pending:                 true,
+		ChartOfAccountsGroupName: "ACQUIRER_RECEIVABLES",
+		Description:              "settlement",
+		Code:                     "SET-" + uuid.NewString(),
+		Amount:                   decimal.RequireFromString("50.00"),
+		SourceAccountAlias:       src,
+		DestinationAccountAlias:  dst,
+		FeeAmount:                decimal.RequireFromString("1.50"),
+		FeeAccountAlias:          fee,
+		Pending:                  true,
 	})
 	if err != nil {
 		t.Fatalf("pending PostTransaction: %v", err)
