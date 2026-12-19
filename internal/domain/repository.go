@@ -41,5 +41,7 @@ type IReceivablesRepository interface {
 	UpdateInstallmentFundingTxID(ctx context.Context, installmentID, txID string) error
 	UpdateInstallmentReceivableTxID(ctx context.Context, installmentID, txID string) error
 	MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, matcherRunID string, settlementDate time.Time) error
+	ListInstallmentsBySale(ctx context.Context, connectionID, nsu string) ([]Installment, error)
+	MarkInstallmentReversed(ctx context.Context, installmentID string, reversal InstallmentReversal) error
 	GetReceivablesCalendar(ctx context.Context, filter CalendarFilter) ([]Installment, error)
 }

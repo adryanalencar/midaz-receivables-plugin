@@ -60,8 +60,15 @@ type PayoutSchedule struct {
 	AssociatedNSUs         []string        `json:"associatedNsus"`
 }
 
+// Webhook event types produced by AcquirerProvider.ParseWebhook.
+const (
+	WebhookEventSaleCreated   = "SALE_CREATED"
+	WebhookEventSaleCancelled = "SALE_CANCELLED"
+	WebhookEventChargeback    = "CHARGEBACK"
+)
+
 type WebhookEvent struct {
-	Type     string          `json:"type"` // "SALE_CREATED", "PAYOUT_COMPLETED", "CHARGEBACK"
+	Type     string          `json:"type"` // "SALE_CREATED", "SALE_CANCELLED", "CHARGEBACK", "PAYOUT_COMPLETED"
 	RawEvent string          `json:"rawEvent"`
 	Sale     *Sale           `json:"sale,omitempty"`
 	Payout   *PayoutSchedule `json:"payout,omitempty"`

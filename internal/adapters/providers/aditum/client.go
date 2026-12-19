@@ -277,7 +277,7 @@ func (a *Adapter) ParseWebhook(ctx context.Context, creds *domain.ConnectionCred
 	}
 
 	return &domain.WebhookEvent{
-		Type:     "SALE_CREATED",
+		Type:     webhookEventType(body),
 		RawEvent: string(body),
 		Sale:     sale,
 	}, nil
@@ -310,4 +310,30 @@ func (a *Adapter) validateWebhookAuth(header, token, secret string) bool {
 	}
 
 	return false
+}
+
+// webhookEventType classifies an Aditum webhook as sale, cancellation or chargeback from its charge status
+// and its transactions' cancel flags.
+func webhookEventType(body []byte) string {
+	var payload AditumWebhookPayload
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return domain.WebhookEventSaleCreated
+	}
+
+	status := strings.ToLower(payload.ChargeStatus + " " + payload.ChargeStatusAlt)
+	if strings.Contains(status, "chargeback") {
+		return domain.WebhookEventChargeback
+	}
+	if strings.Contains(status, "cancel") || strings.Contains(status, "refund") {
+		return domain.WebhookEventSaleCancelled
+	}
+
+	txs := append(append([]AditumTransactionItem{}, payload.Transactions...), payload.TransactionsAlt...)
+	for _, tx := range txs {
+		if tx.IsCanceled || strings.Contains(strings.ToLower(tx.CancelStatus), "cancel") {
+			return domain.WebhookEventSaleCancelled
+		}
+	}
+
+	return domain.WebhookEventSaleCreated
 }
