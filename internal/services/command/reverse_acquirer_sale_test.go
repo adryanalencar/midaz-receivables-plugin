@@ -94,11 +94,11 @@ func TestReverseAcquirerSale_LegacyInstallmentWithoutFundingIDPostsMirrorEntry(t
 	inst := pendingInstallment(2, strPtr("rec_tx"), nil)
 
 	repo.On("ListInstallmentsBySale", mock.Anything, "conn_1", "NSU1").Return([]domain.Installment{inst}, nil)
-	repo.On("FindReceivablesAccountByID", mock.Anything, "acc_1").Return(&domain.ReceivablesAccount{ID: "acc_1", ExternalAccountAlias: "@external/BRL"}, nil)
+	repo.On("FindReceivablesAccountByID", mock.Anything, "acc_1").Return(&domain.ReceivablesAccount{ID: "acc_1"}, nil)
 	midaz.On("CancelTransaction", mock.Anything, "org", "led", "rec_tx").Return(nil)
 	midaz.On("PostTransaction", mock.Anything, "org", "led", mock.MatchedBy(func(tx *domain.MidazTransactionPayload) bool {
 		return tx.Code == "UNFUND-SUMUP-NSU1-2" &&
-			tx.SourceAccountAlias == "@acquirer/sumup" &&
+			tx.SourceAccountAlias == "@acquirer_sumup" &&
 			tx.DestinationAccountAlias == "@external/BRL" &&
 			tx.Amount.Equal(decimal.NewFromInt(100)) && !tx.Pending
 	})).Return("unfund_tx", nil)

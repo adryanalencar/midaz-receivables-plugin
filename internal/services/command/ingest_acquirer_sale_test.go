@@ -25,8 +25,8 @@ func TestIngestAcquirerSaleHandler_Execute(t *testing.T) {
 
 		acc := &domain.ReceivablesAccount{
 			ID:                     "acc_rec_456",
-			AccountAlias:           "@merchant_b/receivables",
-			MDRRevenueAccountAlias: "@merchant_b/receivables/mdr_revenue",
+			AccountAlias:           "@merchant_b_receivables",
+			MDRRevenueAccountAlias: "@merchant_b_receivables_mdr",
 		}
 
 		repo.On("FindAcquirerConnectionByID", mock.Anything, "conn_123").Return(conn, nil)
@@ -67,8 +67,9 @@ func TestIngestAcquirerSaleHandler_Execute(t *testing.T) {
 		// Expect Step A: Funding transaction for installment 1
 		midazClient.On("PostTransaction", mock.Anything, "org_1", "led_1", mock.MatchedBy(func(tx *domain.MidazTransactionPayload) bool {
 			return tx.Code == "FUND-SUMUP-NSU_TEST_001-1" &&
-				tx.SourceAccountAlias == "@external/BRL:universal" &&
-				tx.DestinationAccountAlias == "@acquirer/sumup" &&
+				tx.SourceAccountAlias == domain.ExternalBRLAccountAlias &&
+				tx.Metadata["origin"] == "acquirer" && tx.Metadata["acquirer"] == "SUMUP" &&
+				tx.DestinationAccountAlias == "@acquirer_sumup" &&
 				tx.Amount.Equal(decimal.NewFromFloat(100.00)) &&
 				tx.Pending == false
 		})).Return("midaz_fund_tx_101", nil)
@@ -77,9 +78,9 @@ func TestIngestAcquirerSaleHandler_Execute(t *testing.T) {
 		// Expect Step B: Pending transaction for installment 1
 		midazClient.On("PostTransaction", mock.Anything, "org_1", "led_1", mock.MatchedBy(func(tx *domain.MidazTransactionPayload) bool {
 			return tx.Code == "REC-SUMUP-NSU_TEST_001-1" &&
-				tx.SourceAccountAlias == "@acquirer/sumup" &&
-				tx.DestinationAccountAlias == "@merchant_b/receivables" &&
-				tx.FeeAccountAlias == "@merchant_b/receivables/mdr_revenue" &&
+				tx.SourceAccountAlias == "@acquirer_sumup" &&
+				tx.DestinationAccountAlias == "@merchant_b_receivables" &&
+				tx.FeeAccountAlias == "@merchant_b_receivables_mdr" &&
 				tx.Amount.Equal(decimal.NewFromFloat(100.00)) &&
 				tx.Pending == true
 		})).Return("midaz_tx_101", nil)
@@ -89,8 +90,9 @@ func TestIngestAcquirerSaleHandler_Execute(t *testing.T) {
 		// Expect Step A: Funding transaction for installment 2
 		midazClient.On("PostTransaction", mock.Anything, "org_1", "led_1", mock.MatchedBy(func(tx *domain.MidazTransactionPayload) bool {
 			return tx.Code == "FUND-SUMUP-NSU_TEST_001-2" &&
-				tx.SourceAccountAlias == "@external/BRL:universal" &&
-				tx.DestinationAccountAlias == "@acquirer/sumup" &&
+				tx.SourceAccountAlias == domain.ExternalBRLAccountAlias &&
+				tx.Metadata["origin"] == "acquirer" && tx.Metadata["acquirer"] == "SUMUP" &&
+				tx.DestinationAccountAlias == "@acquirer_sumup" &&
 				tx.Amount.Equal(decimal.NewFromFloat(100.00)) &&
 				tx.Pending == false
 		})).Return("midaz_fund_tx_102", nil)
@@ -99,9 +101,9 @@ func TestIngestAcquirerSaleHandler_Execute(t *testing.T) {
 		// Expect Step B: Pending transaction for installment 2
 		midazClient.On("PostTransaction", mock.Anything, "org_1", "led_1", mock.MatchedBy(func(tx *domain.MidazTransactionPayload) bool {
 			return tx.Code == "REC-SUMUP-NSU_TEST_001-2" &&
-				tx.SourceAccountAlias == "@acquirer/sumup" &&
-				tx.DestinationAccountAlias == "@merchant_b/receivables" &&
-				tx.FeeAccountAlias == "@merchant_b/receivables/mdr_revenue" &&
+				tx.SourceAccountAlias == "@acquirer_sumup" &&
+				tx.DestinationAccountAlias == "@merchant_b_receivables" &&
+				tx.FeeAccountAlias == "@merchant_b_receivables_mdr" &&
 				tx.Amount.Equal(decimal.NewFromFloat(100.00)) &&
 				tx.Pending == true
 		})).Return("midaz_tx_102", nil)

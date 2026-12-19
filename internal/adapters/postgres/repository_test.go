@@ -24,9 +24,8 @@ func TestCreateReceivablesAccount(t *testing.T) {
 		OrganizationID:       "org-001",
 		LedgerID:             "led-001",
 		MidazAccountID:       "mid-acc-001",
-		AccountAlias:         "@merchant_alpha/receivables",
-		CheckingAccountAlias: "@merchant_alpha/checking",
-		ExternalAccountAlias: "@external/BRL:custom",
+		AccountAlias:         "@merchant_alpha_receivables",
+		CheckingAccountAlias: "@merchant_alpha_of_sicredi",
 		Name:                 "Receivables - Merchant Alpha",
 		Status:               "ACTIVE",
 	}
@@ -34,7 +33,7 @@ func TestCreateReceivablesAccount(t *testing.T) {
 	mock.ExpectExec("INSERT INTO receivables_accounts").
 		WithArgs(
 			account.ID, account.OrganizationID, account.LedgerID, account.MidazAccountID, account.ParentAccountID,
-			nil, account.AccountAlias, account.ExternalAccountAlias, nil, nil, account.CheckingAccountAlias,
+			nil, account.AccountAlias, nil, nil, account.CheckingAccountAlias,
 			nil, account.Name, account.Status, sqlmock.AnyArg(), sqlmock.AnyArg(),
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
@@ -54,11 +53,11 @@ func TestFindReceivablesAccountByID(t *testing.T) {
 	now := time.Now().UTC()
 	rows := sqlmock.NewRows([]string{
 		"id", "organization_id", "ledger_id", "midaz_account_id", "parent_account_id",
-		"mother_account_alias", "account_alias", "external_account_alias", "mdr_revenue_account_alias", "fee_account_alias", "checking_account_alias",
+		"mother_account_alias", "account_alias", "mdr_revenue_account_alias", "fee_account_alias", "checking_account_alias",
 		"matcher_context_id", "name", "status", "created_at", "updated_at",
 	}).AddRow(
 		"acc-001", "org-001", "led-001", "mid-acc-001", nil,
-		nil, "@merchant_alpha/receivables", "@external/BRL:custom", "@merchant_alpha/receivables/mdr_revenue", "@merchant_alpha/receivables/fees", "@merchant_alpha/checking",
+		nil, "@merchant_alpha_receivables", "@merchant_alpha_receivables_mdr", "@merchant_alpha_receivables_fees", "@merchant_alpha_of_sicredi",
 		nil, "Receivables - Alpha", "ACTIVE", now, now,
 	)
 
@@ -70,7 +69,8 @@ func TestFindReceivablesAccountByID(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, acc)
 	assert.Equal(t, "acc-001", acc.ID)
-	assert.Equal(t, "@merchant_alpha/receivables", acc.AccountAlias)
+	assert.Equal(t, "@merchant_alpha_receivables", acc.AccountAlias)
+	assert.Equal(t, "@merchant_alpha_receivables_mdr", acc.MDRRevenueAccountAlias)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 

@@ -53,9 +53,9 @@ func TestSettleMatchedReceivableHandler_Execute(t *testing.T) {
 
 		acc := &domain.ReceivablesAccount{
 			ID:                   "acc_rec_1",
-			AccountAlias:         "@merchant_z/receivables",
-			FeeAccountAlias:      "@merchant_z/receivables/fees",
-			CheckingAccountAlias: "@merchant_z/bank_sicredi",
+			AccountAlias:         "@merchant_z_receivables",
+			FeeAccountAlias:      "@merchant_z_receivables_fees",
+			CheckingAccountAlias: "@merchant_z_bank_sicredi",
 		}
 
 		repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "SUMUP_NSU_100", 1).
@@ -75,11 +75,11 @@ func TestSettleMatchedReceivableHandler_Execute(t *testing.T) {
 		// Multi-source transfer with Deductions to Midaz
 		midazClient.On("PostMultiSourceTransaction", mock.Anything, "org_1", "led_1", mock.MatchedBy(func(tx *domain.MultiSourceTransactionPayload) bool {
 			return tx.Code == "OFP-SICREDI-BANKTX-9988" &&
-				tx.DestinationAccountAlias == "@merchant_z/bank_sicredi" &&
+				tx.DestinationAccountAlias == "@merchant_z_bank_sicredi" &&
 				tx.TotalAmount.Equal(decimal.NewFromFloat(300.00)) &&
 				len(tx.Sources) == 2 &&
 				len(tx.Deductions) == 1 &&
-				tx.Deductions[0].AccountAlias == "@merchant_z/receivables/fees" &&
+				tx.Deductions[0].AccountAlias == "@merchant_z_receivables_fees" &&
 				tx.Deductions[0].Amount.Equal(decimal.NewFromFloat(49.90))
 		})).Return("MIDAZ-MULTI-TX-777", nil).Once()
 
@@ -100,7 +100,7 @@ func TestSettleMatchedReceivableHandler_Execute(t *testing.T) {
 			MatchID:                  "match_abc_123",
 			MatcherRunID:             "run_101",
 			BankTransactionID:        "OFP-SICREDI-BANKTX-9988",
-			TargetOpenFinanceAccount: "@merchant_z/bank_sicredi",
+			TargetOpenFinanceAccount: "@merchant_z_bank_sicredi",
 			TotalDepositAmount:       decimal.NewFromFloat(250.10),
 			SettlementDate:           settleDate,
 			Items: []MatchedReceivableItem{
