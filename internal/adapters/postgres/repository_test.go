@@ -185,7 +185,7 @@ func TestSaveSaleWithInstallments(t *testing.T) {
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("sale-001"))
 
-	mock.ExpectExec("INSERT INTO receivables_installments").
+	mock.ExpectQuery("INSERT INTO receivables_installments").
 		WithArgs(
 			sale.Installments[0].ID, "sale-001", sale.ConnectionID, sale.ReceivablesAccountID,
 			sale.Acquirer, sale.NSU, 1,
@@ -193,7 +193,8 @@ func TestSaveSaleWithInstallments(t *testing.T) {
 			sale.Installments[0].ExpectedSettlementDate, domain.InstallmentStatusPendingSettlement,
 			nil, sqlmock.AnyArg(), sqlmock.AnyArg(),
 		).
-		WillReturnResult(sqlmock.NewResult(1, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "midaz_funding_tx_id", "midaz_receivable_tx_id"}).
+			AddRow("inst-001", "PENDING_SETTLEMENT", nil, nil))
 
 	mock.ExpectCommit()
 
@@ -262,4 +263,63 @@ func TestGetReceivablesCalendar(t *testing.T) {
 	assert.Equal(t, "SUMUP", string(installments[0].Acquirer))
 	assert.Equal(t, "97", installments[0].NetAmount.String())
 	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestSaveSaleWithInstallments_ReprocessedSaleReturnsPersistedState: when the same sale arrives
+// again, the upsert must hand back the existing installment (its ID and the Midaz transactions
+// already posted), not the freshly generated values, so the ingest can skip what was booked.
+func TestSaveSaleWithInstallments_ReprocessedSaleReturnsPersistedState(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	repo := NewRepository(db)
+	amount := decimal.NewFromFloat(100.00)
+	sale := &domain.Sale{
+		ConnectionID:      "conn-001",
+		Acquirer:          domain.AcquirerSumUp,
+		NSU:               "NSU-1",
+		GrossAmount:       amount,
+		InstallmentsCount: 1,
+		Installments: []domain.Installment{
+			{InstallmentNumber: 1, GrossAmount: amount, ExpectedSettlementDate: time.Now().UTC()},
+		},
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("INSERT INTO acquirer_sales").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("existing-sale"))
+	mock.ExpectQuery("INSERT INTO receivables_installments").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "midaz_funding_tx_id", "midaz_receivable_tx_id"}).
+			AddRow("existing-inst", "RECONCILED", "fund-tx-uuid", "rec-tx-uuid"))
+	mock.ExpectCommit()
+
+	require.NoError(t, repo.SaveSaleWithInstallments(context.Background(), sale))
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	inst := sale.Installments[0]
+	assert.Equal(t, "existing-sale", sale.ID)
+	assert.Equal(t, "existing-inst", inst.ID)
+	assert.Equal(t, domain.InstallmentStatusReconciled, inst.Status)
+	require.NotNil(t, inst.MidazFundingTxID)
+	assert.Equal(t, "fund-tx-uuid", *inst.MidazFundingTxID)
+	require.NotNil(t, inst.MidazReceivableTxID)
+	assert.Equal(t, "rec-tx-uuid", *inst.MidazReceivableTxID)
+}
+
+func TestUpdateInstallmentFundingTxID(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	repo := NewRepository(db)
+	mock.ExpectExec("UPDATE receivables_installments").
+		WithArgs("inst-1", "fund-tx").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	require.NoError(t, repo.UpdateInstallmentFundingTxID(context.Background(), "inst-1", "fund-tx"))
+
+	mock.ExpectExec("UPDATE receivables_installments").
+		WithArgs("missing", "fund-tx").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	assert.ErrorIs(t, repo.UpdateInstallmentFundingTxID(context.Background(), "missing", "fund-tx"), ErrInstallmentNotFound)
 }

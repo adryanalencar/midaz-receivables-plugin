@@ -489,6 +489,7 @@ func (r *Repository) SaveSaleWithInstallments(ctx context.Context, sale *domain.
 			expected_settlement_date = EXCLUDED.expected_settlement_date,
 			midaz_receivable_tx_id = COALESCE(receivables_installments.midaz_receivable_tx_id, EXCLUDED.midaz_receivable_tx_id),
 			updated_at = NOW()
+		RETURNING id, status, midaz_funding_tx_id, midaz_receivable_tx_id
 	`
 
 	for idx := range sale.Installments {
@@ -507,16 +508,29 @@ func (r *Repository) SaveSaleWithInstallments(ctx context.Context, sale *domain.
 			inst.Status = domain.InstallmentStatusPendingSettlement
 		}
 
-		_, err = tx.ExecContext(ctx, instQuery,
+		// RETURNING gives back the row as persisted: on a reprocessed sale this is the existing
+		// installment (its real ID, status and the Midaz transactions already posted for it),
+		// which lets the caller skip what was already booked.
+		var (
+			persistedID           string
+			persistedStatus       string
+			persistedFundingTx    sql.NullString
+			persistedReceivableTx sql.NullString
+		)
+		err = tx.QueryRowContext(ctx, instQuery,
 			inst.ID, inst.SaleID, inst.ConnectionID, inst.ReceivablesAccountID,
 			inst.Acquirer, inst.NSU, inst.InstallmentNumber,
 			inst.GrossAmount, inst.MDRFee, inst.NetAmount,
 			inst.ExpectedSettlementDate, inst.Status,
 			inst.MidazReceivableTxID, inst.CreatedAt, inst.UpdatedAt,
-		)
+		).Scan(&persistedID, &persistedStatus, &persistedFundingTx, &persistedReceivableTx)
 		if err != nil {
 			return fmt.Errorf("repository: failed to insert installment %d: %w", inst.InstallmentNumber, err)
 		}
+		inst.ID = persistedID
+		inst.Status = domain.InstallmentStatus(persistedStatus)
+		inst.MidazFundingTxID = nullStringPtr(persistedFundingTx)
+		inst.MidazReceivableTxID = nullStringPtr(persistedReceivableTx)
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -702,6 +716,36 @@ func (r *Repository) MarkInstallmentUploadedToMatcher(ctx context.Context, insta
 	}
 
 	return nil
+}
+
+// UpdateInstallmentFundingTxID links the D+0 funding Midaz transaction ID to the installment.
+func (r *Repository) UpdateInstallmentFundingTxID(ctx context.Context, installmentID, txID string) error {
+	query := `
+		UPDATE receivables_installments
+		SET midaz_funding_tx_id = $2,
+		    updated_at = NOW()
+		WHERE id = $1
+	`
+
+	res, err := r.db.ExecContext(ctx, query, installmentID, txID)
+	if err != nil {
+		return fmt.Errorf("repository: failed to update installment funding tx id: %w", err)
+	}
+
+	rows, err := res.RowsAffected()
+	if err != nil || rows == 0 {
+		return ErrInstallmentNotFound
+	}
+
+	return nil
+}
+
+func nullStringPtr(v sql.NullString) *string {
+	if !v.Valid || v.String == "" {
+		return nil
+	}
+	s := v.String
+	return &s
 }
 
 // UpdateInstallmentReceivableTxID links the initial D+0 Midaz transaction ID to the installment.
