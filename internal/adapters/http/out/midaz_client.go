@@ -367,6 +367,90 @@ func (c *MidazClient) CommitTransaction(ctx context.Context, organizationID, led
 	return nil
 }
 
+// CancelTransaction cancels a PENDING transaction in Midaz (POST .../transactions/{id}/cancel).
+// Midaz releases the on-hold amount back to the source accounts; nothing reaches the destinations.
+func (c *MidazClient) CancelTransaction(ctx context.Context, organizationID, ledgerID, transactionID string) error {
+	url := fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/transactions/%s/cancel",
+		c.cfg.MidazTransactionURL, organizationID, ledgerID, transactionID)
+
+	status, body, err := c.postEmpty(ctx, url)
+	if err != nil {
+		return fmt.Errorf("midaz: cancel transaction request failed: %w", err)
+	}
+
+	if status == http.StatusOK || status == http.StatusCreated {
+		return nil
+	}
+
+	if mapped := mapMidazStateError(body); mapped != nil {
+		return mapped
+	}
+
+	return fmt.Errorf("midaz: cancel transaction rejected (HTTP %d): %s", status, string(body))
+}
+
+// RevertTransaction reverts an APPROVED transaction in Midaz (POST .../transactions/{id}/revert) and
+// returns the ID of the mirrored transaction Midaz creates.
+func (c *MidazClient) RevertTransaction(ctx context.Context, organizationID, ledgerID, transactionID string) (string, error) {
+	url := fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/transactions/%s/revert",
+		c.cfg.MidazTransactionURL, organizationID, ledgerID, transactionID)
+
+	status, body, err := c.postEmpty(ctx, url)
+	if err != nil {
+		return "", fmt.Errorf("midaz: revert transaction request failed: %w", err)
+	}
+
+	if status == http.StatusOK || status == http.StatusCreated {
+		var respData struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(body, &respData)
+		return respData.ID, nil
+	}
+
+	if mapped := mapMidazStateError(body); mapped != nil {
+		return "", mapped
+	}
+
+	return "", fmt.Errorf("midaz: revert transaction rejected (HTTP %d): %s", status, string(body))
+}
+
+func (c *MidazClient) postEmpty(ctx context.Context, url string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewBuffer([]byte(`{}`)))
+	if err != nil {
+		return 0, nil, err
+	}
+	c.setHeaders(req)
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, body, nil
+}
+
+// mapMidazStateError translates Midaz business error codes about transaction state into domain errors.
+func mapMidazStateError(body []byte) error {
+	var midazErr struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(body, &midazErr); err != nil {
+		return nil
+	}
+
+	switch midazErr.Code {
+	case "0099":
+		return domain.ErrMidazTransactionNotPending
+	case "0087", "0088":
+		return domain.ErrMidazTransactionAlreadyReverted
+	}
+
+	return nil
+}
+
 // PostMultiSourceTransaction posts an atomic N:1 transaction transferring from N receivables sources to 1 destination.
 func (c *MidazClient) PostMultiSourceTransaction(ctx context.Context, organizationID, ledgerID string, tx *domain.MultiSourceTransactionPayload) (string, error) {
 	if tx == nil {

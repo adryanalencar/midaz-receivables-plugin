@@ -98,6 +98,15 @@ type IMidazLedgerClient interface {
 	// CommitTransaction transitions a pending transaction to committed, realizing the credit in the account.
 	CommitTransaction(ctx context.Context, organizationID, ledgerID, transactionID string) error
 
+	// CancelTransaction cancels a PENDING transaction (POST .../transactions/{id}/cancel), releasing the
+	// on-hold amount back to its source. Returns ErrMidazTransactionNotPending when it is not pending.
+	CancelTransaction(ctx context.Context, organizationID, ledgerID, transactionID string) error
+
+	// RevertTransaction reverts an APPROVED transaction (POST .../transactions/{id}/revert), creating the
+	// mirrored transaction and returning its ID. Returns ErrMidazTransactionAlreadyReverted when a revert
+	// already exists and ErrMidazTransactionNotPending when the transaction is not APPROVED.
+	RevertTransaction(ctx context.Context, organizationID, ledgerID, transactionID string) (string, error)
+
 	// PostMultiSourceTransaction executes an atomic N:M transaction transferring from N receivables sources to destinations.
 	PostMultiSourceTransaction(ctx context.Context, organizationID, ledgerID string, tx *MultiSourceTransactionPayload) (string, error)
 }

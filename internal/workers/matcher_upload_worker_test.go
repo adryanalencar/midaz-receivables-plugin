@@ -122,3 +122,10 @@ func TestMatcherUploadWorker_StartStop(t *testing.T) {
 
 	assert.True(t, true)
 }
+
+func (m *MockRepo) ListInstallmentsBySale(ctx context.Context, connectionID, nsu string) ([]domain.Installment, error) {
+	return nil, nil
+}
+func (m *MockRepo) MarkInstallmentReversed(ctx context.Context, installmentID string, reversal domain.InstallmentReversal) error {
+	return nil
+}
