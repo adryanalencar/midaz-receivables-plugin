@@ -102,6 +102,11 @@ func (m *MockRepository) MarkInstallmentUploadedToMatcher(ctx context.Context, i
 	return args.Error(0)
 }
 
+func (m *MockRepository) UpdateInstallmentFundingTxID(ctx context.Context, installmentID, txID string) error {
+	args := m.Called(ctx, installmentID, txID)
+	return args.Error(0)
+}
+
 func (m *MockRepository) UpdateInstallmentReceivableTxID(ctx context.Context, installmentID, txID string) error {
 	args := m.Called(ctx, installmentID, txID)
 	return args.Error(0)
