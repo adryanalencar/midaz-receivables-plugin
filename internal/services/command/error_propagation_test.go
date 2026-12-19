@@ -36,31 +36,6 @@ func TestCreateReceivablesAccount_PropagatesSubaccountErrors(t *testing.T) {
 	repo.AssertNotCalled(t, "CreateReceivablesAccount", mock.Anything, mock.Anything)
 }
 
-func TestCreateReceivablesAccount_MatcherFailureIsNotFatal(t *testing.T) {
-	repo := new(MockRepository)
-	midazClient := new(MockMidazClient)
-	matcherClient := new(MockMatcherClient)
-
-	midazClient.On("CreateAccount", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Return("some-uuid", nil)
-	matcherClient.On("EnsureContextAndSources", mock.Anything).
-		Return("", "", "", errors.New("matcher unreachable"))
-	repo.On("CreateReceivablesAccount", mock.Anything, mock.MatchedBy(func(acc *domain.ReceivablesAccount) bool {
-		return acc.MatcherContextID == ""
-	})).Return(nil)
-
-	handler := NewCreateReceivablesAccountHandler(repo, midazClient, matcherClient)
-	_, err := handler.Execute(context.Background(), CreateReceivablesAccountInput{
-		OrganizationID: "org_1",
-		LedgerID:       "led_1",
-		Alias:          "merchant_c",
-		Name:           "Merchant C",
-	})
-
-	require.NoError(t, err)
-	repo.AssertExpectations(t)
-}
-
 func TestSettleMatchedReceivable_ReportsFollowUpFailures(t *testing.T) {
 	repo := new(MockRepository)
 	midazClient := new(MockMidazClient)
@@ -79,8 +54,8 @@ func TestSettleMatchedReceivable_ReportsFollowUpFailures(t *testing.T) {
 	}
 	acc := &domain.ReceivablesAccount{
 		ID:                   "acc_1",
-		AccountAlias:         "@m/receivables",
-		CheckingAccountAlias: "@m/bank",
+		AccountAlias:         "@m_receivables",
+		CheckingAccountAlias: "@m_of_bank",
 	}
 
 	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "NSU_1", 1).Return(inst, nil)
@@ -96,10 +71,10 @@ func TestSettleMatchedReceivable_ReportsFollowUpFailures(t *testing.T) {
 	err := handler.Execute(context.Background(), SettleMatchedReceivableInput{
 		OrganizationID:    "org_1",
 		LedgerID:          "led_1",
-		MatcherRunID:      "run_1",
+		ReconciliationID:  "run_1",
 		BankTransactionID: "BANK-TX-1",
 		SettlementDate:    time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC),
-		Items:             []MatchedReceivableItem{{SourceARecordID: "REC-SUMUP-NSU_1-1", Amount: decimal.NewFromFloat(100)}},
+		Items:             []MatchedReceivableItem{{ReceivableCode: "REC-SUMUP-NSU_1-1", Amount: decimal.NewFromFloat(100)}},
 	})
 
 	require.Error(t, err)

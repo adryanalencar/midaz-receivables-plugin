@@ -116,9 +116,10 @@ func TestConfig_Validate(t *testing.T) {
 		assert.Error(t, cfg.Validate())
 	})
 
-	t.Run("Short MATCHER_WEBHOOK_SECRET fails", func(t *testing.T) {
+	t.Run("INTERNAL_API_TOKEN is required even without OPENFINANCE_PLUGIN_URL", func(t *testing.T) {
 		cfg := base()
-		cfg.MatcherWebhookSecret = "secret_matcher_local_123"
+		cfg.OpenFinancePluginURL = ""
+		cfg.InternalAPIToken = ""
 		assert.Error(t, cfg.Validate())
 	})
 }

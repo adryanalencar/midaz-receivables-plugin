@@ -21,7 +21,7 @@ func TestSettleMatchedReceivable_RejectsCancelledInstallment(t *testing.T) {
 	err := NewSettleMatchedReceivableHandler(repo, midaz).Execute(context.Background(), SettleMatchedReceivableInput{
 		OrganizationID: "org", LedgerID: "led", BankTransactionID: "OFP-1",
 		TotalDepositAmount: decimal.NewFromInt(97),
-		Items:              []MatchedReceivableItem{{SourceARecordID: "REC-SUMUP-NSU_X-1", Amount: decimal.NewFromInt(97)}},
+		Items:              []MatchedReceivableItem{{ReceivableCode: "REC-SUMUP-NSU_X-1", Amount: decimal.NewFromInt(97)}},
 	})
 
 	require.Error(t, err)

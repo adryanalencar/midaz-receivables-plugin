@@ -40,17 +40,14 @@ type Config struct {
 	// TTL (seconds) of the X-Idempotency key kept by Midaz in Redis. 0 = 24h.
 	MidazIdempotencyTTLSeconds int `env:"MIDAZ_IDEMPOTENCY_TTL_SECONDS" default:"86400"`
 
-	// Matcher 6 Reconciliation Settings (:4018)
-	MatcherURL              string `env:"MATCHER_URL" default:"http://localhost:4018"`
-	MatcherContextSlug      string `env:"MATCHER_CONTEXT_SLUG" default:"acquirers-settlement"`
-	MatcherWebhookSecret    string `env:"MATCHER_WEBHOOK_SECRET"` // no default: the Matcher webhook route is disabled when unset
-	MatcherUploadWindowDays int    `env:"MATCHER_UPLOAD_WINDOW_DAYS" default:"7"`
+	// Shared secret of the Arcv internal API, sent as "Authorization: Bearer <token>".
+	// The same value is configured in both plugins and in the Arcv reconciler: it protects
+	// this plugin's /v1/internal/* routes and is sent on calls to the Open Finance plugin's
+	// /v1/internal/* routes. Required, no default.
+	InternalAPIToken string `env:"INTERNAL_API_TOKEN"`
 
 	// Inter-Plugin Integration (Open Finance Plugin :8085)
 	OpenFinancePluginURL string `env:"OPENFINANCE_PLUGIN_URL" default:"http://localhost:8085"`
-	// Shared secret sent as "Authorization: Bearer <token>" on calls to the Open Finance
-	// plugin's /v1/internal/* routes. Must match INTERNAL_API_TOKEN there. No default.
-	InternalAPIToken string `env:"INTERNAL_API_TOKEN"`
 
 	// Worker Schedule Settings
 	SyncIntervalMinutes int `env:"SYNC_INTERVAL_MINUTES" default:"60"`
@@ -84,11 +81,8 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.DatabaseURL) == "" && strings.TrimSpace(c.DBURI) == "" && c.DBPassword == "" {
 		return fmt.Errorf("config: DB_PASSWORD is required when DATABASE_URL/DB_URI is not set")
 	}
-	if strings.TrimSpace(c.OpenFinancePluginURL) != "" && len(c.InternalAPIToken) < MinSecretLength {
-		return fmt.Errorf("config: INTERNAL_API_TOKEN must be set (at least %d characters) when OPENFINANCE_PLUGIN_URL is set", MinSecretLength)
-	}
-	if c.MatcherWebhookSecret != "" && len(c.MatcherWebhookSecret) < MinSecretLength {
-		return fmt.Errorf("config: MATCHER_WEBHOOK_SECRET must be at least %d characters", MinSecretLength)
+	if len(c.InternalAPIToken) < MinSecretLength {
+		return fmt.Errorf("config: INTERNAL_API_TOKEN must be set (at least %d characters)", MinSecretLength)
 	}
 	return nil
 }

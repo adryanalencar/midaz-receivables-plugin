@@ -92,16 +92,6 @@ func (m *MockRepository) FindInstallmentByReceivableCode(ctx context.Context, ac
 	return args.Get(0).(*domain.Installment), args.Error(1)
 }
 
-func (m *MockRepository) ListPendingInstallmentsForMatcher(ctx context.Context, windowStart, windowEnd time.Time, limit int) ([]domain.Installment, error) {
-	args := m.Called(ctx, windowStart, windowEnd, limit)
-	return args.Get(0).([]domain.Installment), args.Error(1)
-}
-
-func (m *MockRepository) MarkInstallmentUploadedToMatcher(ctx context.Context, installmentID, matcherRecordID string) error {
-	args := m.Called(ctx, installmentID, matcherRecordID)
-	return args.Error(0)
-}
-
 func (m *MockRepository) UpdateInstallmentFundingTxID(ctx context.Context, installmentID, txID string) error {
 	args := m.Called(ctx, installmentID, txID)
 	return args.Error(0)
@@ -112,38 +102,14 @@ func (m *MockRepository) UpdateInstallmentReceivableTxID(ctx context.Context, in
 	return args.Error(0)
 }
 
-func (m *MockRepository) MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, matcherRunID string, settlementDate time.Time) error {
-	args := m.Called(ctx, installmentID, midazSettlementTxID, matcherRunID, settlementDate)
+func (m *MockRepository) MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, reconciliationID string, settlementDate time.Time) error {
+	args := m.Called(ctx, installmentID, midazSettlementTxID, reconciliationID, settlementDate)
 	return args.Error(0)
 }
 
 func (m *MockRepository) GetReceivablesCalendar(ctx context.Context, filter domain.CalendarFilter) ([]domain.Installment, error) {
 	args := m.Called(ctx, filter)
 	return args.Get(0).([]domain.Installment), args.Error(1)
-}
-
-type MockMatcherClient struct {
-	mock.Mock
-}
-
-func (m *MockMatcherClient) EnsureContextAndSources(ctx context.Context) (string, string, string, error) {
-	args := m.Called(ctx)
-	return args.String(0), args.String(1), args.String(2), args.Error(3)
-}
-
-func (m *MockMatcherClient) UploadExpectedReceivables(ctx context.Context, contextID, sourceAID string, records []domain.MatcherSourceRecord) error {
-	args := m.Called(ctx, contextID, sourceAID, records)
-	return args.Error(0)
-}
-
-func (m *MockMatcherClient) TriggerReconciliationRun(ctx context.Context, contextID string) (string, error) {
-	args := m.Called(ctx, contextID)
-	return args.String(0), args.Error(1)
-}
-
-func (m *MockMatcherClient) HealthCheck(ctx context.Context) error {
-	args := m.Called(ctx)
-	return args.Error(0)
 }
 
 type MockMidazClient struct {

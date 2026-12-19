@@ -57,11 +57,10 @@ type Installment struct {
 	MidazFundingTxID       *string           `json:"midazFundingTxId,omitempty"`
 	MidazReceivableTxID    *string           `json:"midazReceivableTxId,omitempty"`
 	MidazSettlementTxID    *string           `json:"midazSettlementTxId,omitempty"`
-	MatcherRecordID        *string           `json:"matcherRecordId,omitempty"`
-	MatcherRunID           *string           `json:"matcherRunId,omitempty"`
 	ReversalReason         *string           `json:"reversalReason,omitempty"`
 	ReversedAt             *time.Time        `json:"reversedAt,omitempty"`
 	AcquirerDebitAmount    *decimal.Decimal  `json:"acquirerDebitAmount,omitempty"`
+	ReconciliationID       *string           `json:"reconciliationId,omitempty"` // Reference supplied by the external reconciler when the installment was settled
 	CreatedAt              time.Time         `json:"createdAt"`
 	UpdatedAt              time.Time         `json:"updatedAt"`
 }

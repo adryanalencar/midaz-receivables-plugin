@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	libLog "github.com/LerianStudio/lib-commons/v2/commons/log"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/bootstrap"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/google/uuid"
@@ -31,17 +30,14 @@ type CreateReceivablesAccountInput struct {
 }
 
 type CreateReceivablesAccountHandler struct {
-	repo          domain.IReceivablesRepository
-	midazClient   domain.IMidazLedgerClient
-	matcherClient domain.IMatcherClient
-	cfg           *bootstrap.Config
-	logger        libLog.Logger
+	repo        domain.IReceivablesRepository
+	midazClient domain.IMidazLedgerClient
+	cfg         *bootstrap.Config
 }
 
 func NewCreateReceivablesAccountHandler(
 	repo domain.IReceivablesRepository,
 	midazClient domain.IMidazLedgerClient,
-	matcherClient domain.IMatcherClient,
 	cfg ...*bootstrap.Config,
 ) *CreateReceivablesAccountHandler {
 	var config *bootstrap.Config
@@ -49,20 +45,10 @@ func NewCreateReceivablesAccountHandler(
 		config = cfg[0]
 	}
 	return &CreateReceivablesAccountHandler{
-		repo:          repo,
-		midazClient:   midazClient,
-		matcherClient: matcherClient,
-		cfg:           config,
-		logger:        &libLog.NoneLogger{},
+		repo:        repo,
+		midazClient: midazClient,
+		cfg:         config,
 	}
-}
-
-// WithLogger sets the logger used to record non-fatal failures (e.g. optional Matcher provisioning).
-func (h *CreateReceivablesAccountHandler) WithLogger(logger libLog.Logger) *CreateReceivablesAccountHandler {
-	if logger != nil {
-		h.logger = logger
-	}
-	return h
 }
 
 func (h *CreateReceivablesAccountHandler) Execute(ctx context.Context, input CreateReceivablesAccountInput) (*domain.ReceivablesAccount, error) {
@@ -110,18 +96,6 @@ func (h *CreateReceivablesAccountHandler) Execute(ctx context.Context, input Cre
 		return nil, fmt.Errorf("create_receivables_account: failed to provision fees subaccount %s in Midaz: %w", feeAlias, err)
 	}
 
-	// 4. Ensure dedicated tenant Context in Matcher 6 if matcher client is configured
-	matcherContextID := ""
-	if h.matcherClient != nil {
-		ctxID, _, _, err := h.matcherClient.EnsureContextAndSources(ctx)
-		if err != nil {
-			// Matcher provisioning is optional at account creation; keep going but record the failure.
-			h.logger.Errorf("create_receivables_account: failed to ensure Matcher context for %s (account will be created without matcher_context_id): %v", alias, err)
-		} else {
-			matcherContextID = ctxID
-		}
-	}
-
 	now := time.Now().UTC()
 	account := &domain.ReceivablesAccount{
 		ID:                     uuid.NewString(),
@@ -134,7 +108,6 @@ func (h *CreateReceivablesAccountHandler) Execute(ctx context.Context, input Cre
 		MDRRevenueAccountAlias: mdrAlias,
 		FeeAccountAlias:        feeAlias,
 		CheckingAccountAlias:   checkingAlias,
-		MatcherContextID:       matcherContextID,
 		Name:                   input.Name,
 		Status:                 "ACTIVE",
 		CreatedAt:              now,

@@ -11,8 +11,9 @@ func NewRouter(
 	manifestHandler *ManifestHandler,
 	accountHandler *AccountHandler,
 	connectionHandler *ConnectionHandler,
-	matcherWebhookHandler *MatcherWebhookHandler,
+	settlementHandler *SettlementHandler,
 	acquirerWebhookHandler *AcquirerWebhookHandler,
+	internalAPIToken string,
 ) *fiber.App {
 	app := fiber.New(fiber.Config{
 		DisableStartupMessage: true,
@@ -22,7 +23,7 @@ func NewRouter(
 	app.Use(recover.New())
 	app.Use(cors.New(cors.Config{
 		AllowOrigins: "*",
-		AllowHeaders: "Origin, Content-Type, Accept, Authorization, X-Webhook-Secret",
+		AllowHeaders: "Origin, Content-Type, Accept, Authorization",
 	}))
 
 	// Health and readiness probes
@@ -57,16 +58,19 @@ func NewRouter(
 	connections := v1.Group("/connections")
 	connections.Post("/:id/sync", connectionHandler.SyncConnection)
 
+	// Installments across all receivables accounts (read by the external reconciler)
+	if settlementHandler != nil {
+		v1.Get("/installments", settlementHandler.ListInstallments)
+	}
+
+	// Internal endpoints for the external reconciler (shared-token protected)
+	internal := v1.Group("/internal", RequireInternalToken(internalAPIToken))
+	if settlementHandler != nil {
+		internal.Post("/settlements", settlementHandler.SettleDeposit)
+	}
+
 	// Webhook endpoints
 	webhooks := v1.Group("/webhooks")
-	// The Matcher webhook moves money (settles receivables), so it is only exposed
-	// when MATCHER_WEBHOOK_SECRET is configured and every call must present it.
-	if matcherWebhookHandler != nil && matcherWebhookHandler.cfg != nil && matcherWebhookHandler.cfg.MatcherWebhookSecret != "" {
-		webhooks.Post("/matcher",
-			RequireSharedSecret("X-Webhook-Secret", matcherWebhookHandler.cfg.MatcherWebhookSecret),
-			matcherWebhookHandler.HandleMatcherWebhook,
-		)
-	}
 	if acquirerWebhookHandler != nil {
 		webhooks.Post("/sumup/:connection_id", acquirerWebhookHandler.HandleSumUpWebhook)
 		webhooks.Post("/pagbank/:connection_id", acquirerWebhookHandler.HandlePagBankWebhook)
