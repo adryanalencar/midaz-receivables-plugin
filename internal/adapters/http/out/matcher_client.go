@@ -113,11 +113,13 @@ func (c *MatcherClient) findOrCreateContext(ctx context.Context, slug string) (s
 
 	if resp.StatusCode == http.StatusOK {
 		var list ContextListResponse
-		if err := json.NewDecoder(resp.Body).Decode(&list); err == nil {
-			for _, item := range list.Items {
-				if item.Slug == slug {
-					return item.ID, nil
-				}
+		if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+			// Do not fall through to creation: an unreadable list could lead to a duplicate context.
+			return "", fmt.Errorf("failed decoding contexts list: %w", err)
+		}
+		for _, item := range list.Items {
+			if item.Slug == slug {
+				return item.ID, nil
 			}
 		}
 	}
@@ -128,7 +130,10 @@ func (c *MatcherClient) findOrCreateContext(ctx context.Context, slug string) (s
 		"slug":        slug,
 		"description": "Cross-reconciliation between Acquirer Receivables Schedules and Open Finance Bank Statements",
 	}
-	body, _ := json.Marshal(createPayload)
+	body, err := json.Marshal(createPayload)
+	if err != nil {
+		return "", fmt.Errorf("failed marshaling create payload: %w", err)
+	}
 
 	reqCreate, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.MatcherURL+"/v1/contexts", bytes.NewBuffer(body))
 	if err != nil {
@@ -171,11 +176,13 @@ func (c *MatcherClient) findOrCreateSource(ctx context.Context, contextID, name,
 
 	if resp.StatusCode == http.StatusOK {
 		var list SourceListResponse
-		if err := json.NewDecoder(resp.Body).Decode(&list); err == nil {
-			for _, item := range list.Items {
-				if item.Slug == slug || item.Name == name {
-					return item.ID, nil
-				}
+		if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+			// Do not fall through to creation: an unreadable list could lead to a duplicate source.
+			return "", fmt.Errorf("failed decoding sources list for context %s: %w", contextID, err)
+		}
+		for _, item := range list.Items {
+			if item.Slug == slug || item.Name == name {
+				return item.ID, nil
 			}
 		}
 	}
@@ -185,7 +192,10 @@ func (c *MatcherClient) findOrCreateSource(ctx context.Context, contextID, name,
 		"slug": slug,
 		"type": "INTERNAL",
 	}
-	body, _ := json.Marshal(createPayload)
+	body, err := json.Marshal(createPayload)
+	if err != nil {
+		return "", fmt.Errorf("failed marshaling create payload: %w", err)
+	}
 
 	reqCreate, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewBuffer(body))
 	if err != nil {

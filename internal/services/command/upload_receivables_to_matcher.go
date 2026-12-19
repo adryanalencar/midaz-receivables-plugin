@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -78,13 +79,19 @@ func (h *UploadReceivablesToMatcherHandler) Execute(ctx context.Context, input U
 		return 0, fmt.Errorf("upload_receivables_to_matcher: failed uploading to matcher: %w", err)
 	}
 
-	// 5. Update local state marking installments as uploaded to Matcher
+	// 5. Update local state marking installments as uploaded to Matcher.
+	// The batch is already in Matcher, so every installment is attempted and failures are collected.
+	var markErrs []error
 	for _, inst := range installments {
 		recordID := inst.DeterministicReceivableCode()
 		if err := h.repo.MarkInstallmentUploadedToMatcher(ctx, inst.ID, recordID); err != nil {
-			// Log error but continue updating remainder
-			continue
+			markErrs = append(markErrs, fmt.Errorf("mark installment %s as uploaded (record %s): %w", inst.ID, recordID, err))
 		}
+	}
+
+	if len(markErrs) > 0 {
+		return len(installments), fmt.Errorf("upload_receivables_to_matcher: uploaded %d records but failed updating local state for %d: %w",
+			len(installments), len(markErrs), errors.Join(markErrs...))
 	}
 
 	return len(installments), nil
