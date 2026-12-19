@@ -69,9 +69,16 @@ func (h *AcquirerWebhookHandler) handleAcquirerWebhook(c *fiber.Ctx, acquirer do
 			"error": err.Error(),
 		})
 	}
-	if conn == nil {
+	// A connection only accepts webhooks on its own acquirer route, so that one
+	// acquirer's (weaker) auth scheme can never be used to post another's events.
+	if conn == nil || conn.AcquirerType != acquirer {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "connection not found",
+		})
+	}
+	if h.encryptor == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "credentials encryption is not configured",
 		})
 	}
 
@@ -108,6 +115,11 @@ func (h *AcquirerWebhookHandler) handleAcquirerWebhook(c *fiber.Ctx, acquirer do
 
 	// 4. Parse webhook through provider
 	event, err := provider.ParseWebhook(c.Context(), &creds, headers, body)
+	if errors.Is(err, domain.ErrWebhookUnauthorized) {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": "invalid webhook signature",
+		})
+	}
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": fmt.Sprintf("failed parsing webhook: %s", err.Error()),

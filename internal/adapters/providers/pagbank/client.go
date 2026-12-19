@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/providers/webhookauth"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/shopspring/decimal"
 )
@@ -192,7 +193,24 @@ func (a *Adapter) FetchPayoutSchedule(ctx context.Context, creds *domain.Connect
 }
 
 // ParseWebhook processes inbound PagBank notification webhooks.
+// PagBank signs each notification with "x-authenticity-token": the hex SHA-256 of
+// "<account token>-<raw body>". Requests without a valid token are rejected.
 func (a *Adapter) ParseWebhook(ctx context.Context, creds *domain.ConnectionCredentials, headers map[string]string, body []byte) (*domain.WebhookEvent, error) {
+	token := ""
+	if creds != nil {
+		token = a.getToken(creds)
+	}
+	if token == "" {
+		return nil, fmt.Errorf("pagbank: connection has no token configured: %w", domain.ErrWebhookUnauthorized)
+	}
+	signed := make([]byte, 0, len(token)+1+len(body))
+	signed = append(signed, token...)
+	signed = append(signed, '-')
+	signed = append(signed, body...)
+	if !webhookauth.MatchDigest(webhookauth.Header(headers, "X-Authenticity-Token"), webhookauth.SHA256(signed)) {
+		return nil, fmt.Errorf("pagbank: %w", domain.ErrWebhookUnauthorized)
+	}
+
 	var charge PagBankCharge
 	if err := json.Unmarshal(body, &charge); err != nil {
 		return nil, fmt.Errorf("pagbank: invalid webhook JSON body: %w", err)

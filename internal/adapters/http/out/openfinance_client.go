@@ -58,6 +58,10 @@ func (c *OpenFinanceClient) MarkTransactionProcessed(ctx context.Context, bankTx
 		return fmt.Errorf("openfinance_client: failed to create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.cfg.InternalAPIToken == "" {
+		return fmt.Errorf("openfinance_client: INTERNAL_API_TOKEN is not configured")
+	}
+	req.Header.Set("Authorization", "Bearer "+c.cfg.InternalAPIToken)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
