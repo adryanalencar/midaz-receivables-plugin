@@ -116,7 +116,6 @@ type MockMidazClient struct {
 	mock.Mock
 }
 
-
 func (m *MockMidazClient) EnsureAcquirerInternalAccount(ctx context.Context, organizationID, ledgerID string, acquirer domain.AcquirerType) (string, error) {
 	args := m.Called(ctx, organizationID, ledgerID, acquirer)
 	return args.String(0), args.Error(1)
@@ -146,10 +145,6 @@ func (m *MockMidazClient) PostMultiSourceTransaction(ctx context.Context, organi
 	args := m.Called(ctx, organizationID, ledgerID, tx)
 	return args.String(0), args.Error(1)
 }
-
-
-
-
 
 func (m *MockRepository) ListInstallmentsBySale(ctx context.Context, connectionID, nsu string) ([]domain.Installment, error) {
 	args := m.Called(ctx, connectionID, nsu)
