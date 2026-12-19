@@ -252,7 +252,14 @@ export default function AccountsView() {
               placeholder="Ex: filial_centro"
               helperText="Apenas letras, números, _ e - (máx. 82). A carteira será criada como @<código>_receivables."
               value={accountAlias}
-              onChange={(e) => setAccountAlias(e.target.value.replace(/[\s/]+/g, '_').replace(/[^a-zA-Z0-9:_-]/g, '').slice(0, 82))}
+              onChange={(e) =>
+                setAccountAlias(
+                  e.target.value
+                    .replace(/[\s/]+/g, '_')
+                    .replace(/[^a-zA-Z0-9:_-]/g, '')
+                    .slice(0, 82)
+                )
+              }
               required
               fullWidth
               size="small"
