@@ -21,11 +21,10 @@ import (
 
 func newClient(l Ledger) *out.MidazClient {
 	cfg := &bootstrap.Config{
-		MidazOnboardingURL:        onboardingURL(),
-		MidazTransactionURL:       transactionURL(),
-		MidazOrganizationID:       l.OrgID,
-		MidazLedgerID:             l.LedgerID,
-		MidazClearingAccountAlias: ExternalBRL,
+		MidazOnboardingURL:  onboardingURL(),
+		MidazTransactionURL: transactionURL(),
+		MidazOrganizationID: l.OrgID,
+		MidazLedgerID:       l.LedgerID,
 	}
 	return out.NewMidazClient(cfg, nil)
 }
@@ -81,18 +80,6 @@ func TestClient_CreateAccountAndSubAccount(t *testing.T) {
 			t.Fatalf("duplicate create: %v", err)
 		}
 	})
-}
-
-func TestClient_EnsureClearingAccountUsesExternalBRL(t *testing.T) {
-	l := NewLedger(t)
-	c := newClient(l)
-	alias, err := c.EnsureClearingAccount(context.Background(), l.OrgID, l.LedgerID, domain.AcquirerSumUp)
-	if err != nil {
-		t.Fatalf("EnsureClearingAccount: %v", err)
-	}
-	if alias != ExternalBRL {
-		t.Fatalf("want %s, got %s", ExternalBRL, alias)
-	}
 }
 
 func TestClient_EnsureAcquirerInternalAccount(t *testing.T) {
