@@ -167,7 +167,9 @@ func (h *IngestAcquirerSaleHandler) Execute(ctx context.Context, input IngestAcq
 		}
 
 		inst.MidazReceivableTxID = &txID
-		_ = h.repo.UpdateInstallmentReceivableTxID(ctx, inst.ID, txID)
+		if err := h.repo.UpdateInstallmentReceivableTxID(ctx, inst.ID, txID); err != nil {
+			return fmt.Errorf("ingest_acquirer_sale: posted Midaz transaction %s but failed linking it to installment %d: %w", txID, inst.InstallmentNumber, err)
+		}
 	}
 
 	return nil

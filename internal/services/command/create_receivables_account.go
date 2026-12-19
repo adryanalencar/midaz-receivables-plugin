@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	libLog "github.com/LerianStudio/lib-commons/v2/commons/log"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/bootstrap"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/google/uuid"
@@ -35,6 +36,7 @@ type CreateReceivablesAccountHandler struct {
 	midazClient   domain.IMidazLedgerClient
 	matcherClient domain.IMatcherClient
 	cfg           *bootstrap.Config
+	logger        libLog.Logger
 }
 
 func NewCreateReceivablesAccountHandler(
@@ -52,7 +54,16 @@ func NewCreateReceivablesAccountHandler(
 		midazClient:   midazClient,
 		matcherClient: matcherClient,
 		cfg:           config,
+		logger:        &libLog.NoneLogger{},
 	}
+}
+
+// WithLogger sets the logger used to record non-fatal failures (e.g. optional Matcher provisioning).
+func (h *CreateReceivablesAccountHandler) WithLogger(logger libLog.Logger) *CreateReceivablesAccountHandler {
+	if logger != nil {
+		h.logger = logger
+	}
+	return h
 }
 
 func (h *CreateReceivablesAccountHandler) Execute(ctx context.Context, input CreateReceivablesAccountInput) (*domain.ReceivablesAccount, error) {
@@ -94,16 +105,23 @@ func (h *CreateReceivablesAccountHandler) Execute(ctx context.Context, input Cre
 	}
 
 	// 2. Provision MDR Revenue Subaccount in Midaz (@<merchant>/receivables/mdr_revenue)
-	_, _ = h.midazClient.CreateAccount(ctx, input.OrganizationID, input.LedgerID, mdrAlias, input.Name+" - MDR Revenue", "revenue", subParentID)
+	if _, err := h.midazClient.CreateAccount(ctx, input.OrganizationID, input.LedgerID, mdrAlias, input.Name+" - MDR Revenue", "revenue", subParentID); err != nil {
+		return nil, fmt.Errorf("create_receivables_account: failed to provision MDR revenue subaccount %s in Midaz: %w", mdrAlias, err)
+	}
 
 	// 3. Provision Tariff/Fee Subaccount in Midaz (@<merchant>/receivables/fees)
-	_, _ = h.midazClient.CreateAccount(ctx, input.OrganizationID, input.LedgerID, feeAlias, input.Name+" - Tariffs & Deductions", "deposit", subParentID)
+	if _, err := h.midazClient.CreateAccount(ctx, input.OrganizationID, input.LedgerID, feeAlias, input.Name+" - Tariffs & Deductions", "deposit", subParentID); err != nil {
+		return nil, fmt.Errorf("create_receivables_account: failed to provision fees subaccount %s in Midaz: %w", feeAlias, err)
+	}
 
 	// 4. Ensure dedicated tenant Context in Matcher 6 if matcher client is configured
 	matcherContextID := ""
 	if h.matcherClient != nil {
 		ctxID, _, _, err := h.matcherClient.EnsureContextAndSources(ctx)
-		if err == nil {
+		if err != nil {
+			// Matcher provisioning is optional at account creation; keep going but record the failure.
+			h.logger.Errorf("create_receivables_account: failed to ensure Matcher context for %s (account will be created without matcher_context_id): %v", alias, err)
+		} else {
 			matcherContextID = ctxID
 		}
 	}

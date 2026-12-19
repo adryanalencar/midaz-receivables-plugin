@@ -99,7 +99,7 @@ func main() {
 	var matcherWorker *workers.MatcherUploadWorker
 
 	if repo != nil {
-		createAccountHandler = command.NewCreateReceivablesAccountHandler(repo, midazClient, matcherClient, cfg)
+		createAccountHandler = command.NewCreateReceivablesAccountHandler(repo, midazClient, matcherClient, cfg).WithLogger(logger)
 		ingestSaleHandler = command.NewIngestAcquirerSaleHandler(repo, midazClient, cfg)
 		settleMatchedHandler = command.NewSettleMatchedReceivableHandler(repo, midazClient).WithOpenFinanceNotifier(openFinanceClient)
 		uploadMatcherHandler = command.NewUploadReceivablesToMatcherHandler(repo, matcherClient)
@@ -115,8 +115,8 @@ func main() {
 	// 11. Inbound HTTP Adapters & Handlers
 	manifestHandler := httpIn.NewManifestHandler(cfg)
 	accountHandler := httpIn.NewAccountHandler(cfg, repo, createAccountHandler, calendarHandler, midazClient)
-	connectionHandler := httpIn.NewConnectionHandler(cfg, repo, createConnectionHandler, ingestSaleHandler, providerFactory, encryptor)
-	matcherWebhookHandler := httpIn.NewMatcherWebhookHandler(cfg, settleMatchedHandler)
+	connectionHandler := httpIn.NewConnectionHandler(cfg, repo, createConnectionHandler, ingestSaleHandler, providerFactory, encryptor).WithLogger(logger)
+	matcherWebhookHandler := httpIn.NewMatcherWebhookHandler(cfg, settleMatchedHandler).WithLogger(logger)
 	acquirerWebhookHandler := httpIn.NewAcquirerWebhookHandler(cfg, repo, ingestSaleHandler, providerFactory, encryptor)
 
 	router := httpIn.NewRouter(
