@@ -1,4 +1,4 @@
--- 000005_remove_reconciliation_engine_columns.up.sql
+-- 000008_remove_reconciliation_engine_columns.up.sql
 -- The plugin no longer talks to any reconciliation engine directly. The external Arcv
 -- reconciler only hands back an opaque reference when it settles a deposit.
 
