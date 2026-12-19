@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	ErrMissingMerchantCode = errors.New("aditum: merchant_code or merchant_id is required in credentials")
+	ErrMissingMerchantCode  = errors.New("aditum: merchant_code or merchant_id is required in credentials")
 	ErrMissingMerchantToken = errors.New("aditum: token or api_key (merchant_token) is required in credentials")
 	ErrInvalidWebhookAuth   = fmt.Errorf("aditum: invalid webhook authorization header: %w", domain.ErrWebhookUnauthorized)
 )
