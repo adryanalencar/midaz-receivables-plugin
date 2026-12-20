@@ -54,10 +54,13 @@ type Installment struct {
 	ExpectedSettlementDate time.Time         `json:"expectedSettlementDate"`
 	ActualSettlementDate   *time.Time        `json:"actualSettlementDate,omitempty"`
 	Status                 InstallmentStatus `json:"status"`
+	MidazFundingTxID       *string           `json:"midazFundingTxId,omitempty"`
 	MidazReceivableTxID    *string           `json:"midazReceivableTxId,omitempty"`
 	MidazSettlementTxID    *string           `json:"midazSettlementTxId,omitempty"`
-	MatcherRecordID        *string           `json:"matcherRecordId,omitempty"`
-	MatcherRunID           *string           `json:"matcherRunId,omitempty"`
+	ReversalReason         *string           `json:"reversalReason,omitempty"`
+	ReversedAt             *time.Time        `json:"reversedAt,omitempty"`
+	AcquirerDebitAmount    *decimal.Decimal  `json:"acquirerDebitAmount,omitempty"`
+	ReconciliationID       *string           `json:"reconciliationId,omitempty"` // Reference supplied by the external reconciler when the installment was settled
 	CreatedAt              time.Time         `json:"createdAt"`
 	UpdatedAt              time.Time         `json:"updatedAt"`
 }
@@ -65,6 +68,11 @@ type Installment struct {
 // DeterministicReceivableCode generates the idempotent Midaz transaction code for D+0 agenda booking.
 func (i *Installment) DeterministicReceivableCode() string {
 	return "REC-" + string(i.Acquirer) + "-" + i.NSU + "-" + decimal.NewFromInt(int64(i.InstallmentNumber)).String()
+}
+
+// DeterministicFundingCode generates the idempotent Midaz transaction code for the D+0 funding step.
+func (i *Installment) DeterministicFundingCode() string {
+	return "FUND-" + string(i.Acquirer) + "-" + i.NSU + "-" + decimal.NewFromInt(int64(i.InstallmentNumber)).String()
 }
 
 // DeterministicSettlementCode generates the idempotent Midaz transaction code for D+X settlement extinguishment.

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 
 // @mui
 import Box from '@mui/material/Box';
@@ -7,12 +7,16 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
+import MenuItem from '@mui/material/MenuItem';
 import InputAdornment from '@mui/material/InputAdornment';
 import CircularProgress from '@mui/material/CircularProgress';
 
 // @project
 import { BentoCard, KpiCard, StatusBadge, PillTabs } from '@/components/alignly';
-import { receivablesApi } from '@/api/receivablesApi';
+import DataState from '@/components/DataState';
+import { receivablesApi, API_BASE_URL } from '@/api/receivablesApi';
+import { describeApiError } from '@/api/apiError';
+import { formatCurrency, formatDate, sumBy } from '@/utils/formatters';
 
 // @assets
 import {
@@ -22,56 +26,112 @@ import {
   IconArrowUpRight,
   IconSearch,
   IconRefresh,
-  IconBuildingBank
+  IconBuildingBank,
+  IconShieldCheck
 } from '@tabler/icons-react';
+
+const ALL_ACCOUNTS = 'ALL';
+const PENDING_STATUSES = ['PENDING_SETTLEMENT', 'OVERDUE'];
+
+const STATUS_LABELS = {
+  PENDING_SETTLEMENT: { label: 'Aguardando Depósito', variant: 'pending' },
+  RECONCILED: { label: 'Conciliado em Conta', variant: 'lime' },
+  OVERDUE: { label: 'Depósito Atrasado', variant: 'warning' },
+  CANCELLED: { label: 'Cancelada', variant: 'neutral' },
+  CHARGEBACK: { label: 'Chargeback', variant: 'danger' }
+};
+
+const ACQUIRER_FILTERS = [
+  { id: 'ALL', label: 'Todas' },
+  { id: 'SUMUP', label: 'SumUp' },
+  { id: 'ADITUM', label: 'Aditum' },
+  { id: 'PAGBANK', label: 'PagBank' }
+];
 
 /***************************  RECEIVABLES DASHBOARD VIEW  ***************************/
 
 export default function DashboardView() {
   const [activeTab, setActiveTab] = useState('all');
-  const [loading, setLoading] = useState(false);
-  const [installments, setInstallments] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedAcquirer, setSelectedAcquirer] = useState('ALL');
 
+  const [accounts, setAccounts] = useState([]);
+  const [selectedAccount, setSelectedAccount] = useState(ALL_ACCOUNTS);
+  const [installments, setInstallments] = useState([]);
+  const [connections, setConnections] = useState([]);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [connectionsError, setConnectionsError] = useState(null);
+
   const tabs = [
-    { label: 'All Operations', value: 'all' },
-    { label: 'Pending Settlement (D+X)', value: 'pending' },
-    { label: 'Reconciled', value: 'reconciled' }
+    { label: 'Todas as Operações', value: 'all' },
+    { label: 'Aguardando Depósito', value: 'pending' },
+    { label: 'Conciliadas em Conta', value: 'reconciled' }
   ];
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
+    setConnectionsError(null);
     try {
-      const data = await receivablesApi.getCalendar('01948df2-aaaa-7000-8000-000000000001');
-      setInstallments(data.installments || []);
+      const accs = await receivablesApi.getAccounts();
+      setAccounts(accs);
+
+      const scoped = selectedAccount === ALL_ACCOUNTS ? accs : accs.filter((a) => a.id === selectedAccount);
+      const [instRes, connRes] = await Promise.allSettled([
+        receivablesApi.getAllInstallments(scoped, { limit: 1000 }),
+        receivablesApi.getAllConnections(scoped)
+      ]);
+
+      if (instRes.status === 'fulfilled') {
+        setInstallments(instRes.value);
+      } else {
+        setInstallments([]);
+        setError(describeApiError(instRes.reason, API_BASE_URL));
+      }
+
+      if (connRes.status === 'fulfilled') {
+        setConnections(connRes.value);
+      } else {
+        setConnections([]);
+        setConnectionsError(describeApiError(connRes.reason, API_BASE_URL));
+      }
+    } catch (err) {
+      setAccounts([]);
+      setInstallments([]);
+      setConnections([]);
+      const message = describeApiError(err, API_BASE_URL);
+      setError(message);
+      setConnectionsError(message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedAccount]);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
+
+  const pending = useMemo(() => installments.filter((i) => PENDING_STATUSES.includes(i.status)), [installments]);
+  const reconciled = useMemo(() => installments.filter((i) => i.status === 'RECONCILED'), [installments]);
 
   const filteredInstallments = installments.filter((item) => {
     const matchesTab =
       activeTab === 'all' ||
-      (activeTab === 'pending' && item.status === 'PENDING_SETTLEMENT') ||
+      (activeTab === 'pending' && PENDING_STATUSES.includes(item.status)) ||
       (activeTab === 'reconciled' && item.status === 'RECONCILED');
 
     const matchesAcquirer = selectedAcquirer === 'ALL' || item.acquirer === selectedAcquirer;
 
-    const matchesSearch =
-      item.nsu.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.card_brand.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.acquirer.toLowerCase().includes(searchQuery.toLowerCase());
+    const q = searchQuery.toLowerCase();
+    const matchesSearch = !q || (item.nsu || '').toLowerCase().includes(q) || (item.acquirer || '').toLowerCase().includes(q);
 
     return matchesTab && matchesAcquirer && matchesSearch;
   });
 
-  const formatCurrency = (val) =>
-    new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
+  const activeAcquirers = [...new Set(connections.map((c) => c.acquirerType).filter(Boolean))];
+  const kpiValue = (value) => (loading || error ? '—' : value);
 
   return (
     <Box sx={{ pb: 6 }}>
@@ -94,17 +154,33 @@ export default function DashboardView() {
               mb: 0.5
             }}
           >
-            Receivables Agenda
+            Agenda de Recebíveis de Cartão
           </Typography>
           <Typography variant="body2" sx={{ color: '#919EAB' }}>
-            Multi-tenant card acquirers agenda orchestration &amp; D+X settlement calendar
+            Previsão consolidada de depósitos e taxas das credenciadoras
           </Typography>
         </Box>
 
-        <Stack direction="row" spacing={1.5} alignItems="center">
+        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" gap={1}>
+          <TextField
+            select
+            size="small"
+            label="Carteira"
+            value={selectedAccount}
+            onChange={(e) => setSelectedAccount(e.target.value)}
+            sx={{ minWidth: 200, '& .MuiOutlinedInput-root': { borderRadius: '9999px', bgcolor: '#FFFFFF' } }}
+          >
+            <MenuItem value={ALL_ACCOUNTS}>Todas as carteiras</MenuItem>
+            {accounts.map((acc) => (
+              <MenuItem key={acc.id} value={acc.id}>
+                {acc.name}
+              </MenuItem>
+            ))}
+          </TextField>
           <Button
             variant="outlined"
             onClick={loadData}
+            disabled={loading}
             startIcon={loading ? <CircularProgress size={16} /> : <IconRefresh size={16} />}
             sx={{
               borderRadius: '9999px',
@@ -114,7 +190,7 @@ export default function DashboardView() {
               '&:hover': { bgcolor: '#F3F3F3', borderColor: '#D0D0D0' }
             }}
           >
-            Refresh
+            Atualizar Agenda
           </Button>
           <PillTabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
         </Stack>
@@ -122,35 +198,29 @@ export default function DashboardView() {
 
       {/* KPI Bento Grid */}
       <Grid container spacing={3} sx={{ mb: 3 }}>
-        <Grid item xs={12} md={4}>
+        <Grid size={{ xs: 12, md: 4 }}>
           <KpiCard
-            title="Total Gross Receivables (D+0)"
-            value="R$ 1.849.200,00"
-            subtitle="Accrued claims booked in Ledger"
-            badgeText="+18.4% MoM"
-            badgeVariant="lime"
+            title="Total Bruto a Receber"
+            value={kpiValue(formatCurrency(sumBy(pending, 'grossAmount')))}
+            subtitle={`${kpiValue(pending.length)} parcela(s) aguardando depósito`}
             variant="white"
             icon={<IconTrendingUp size={20} />}
           />
         </Grid>
-        <Grid item xs={12} md={4}>
+        <Grid size={{ xs: 12, md: 4 }}>
           <KpiCard
-            title="Net Settlement Liquidity"
-            value="R$ 1.782.900,00"
-            subtitle="After MDR deduction (avg 3.58%)"
-            badgeText="D+30 Window"
-            badgeVariant="success"
+            title="Líquido Previsto a Depositar"
+            value={kpiValue(formatCurrency(sumBy(pending, 'netAmount')))}
+            subtitle={`Taxas MDR descontadas: ${kpiValue(formatCurrency(sumBy(pending, 'mdrFee')))}`}
             variant="white"
             icon={<IconCreditCard size={20} />}
           />
         </Grid>
-        <Grid item xs={12} md={4}>
+        <Grid size={{ xs: 12, md: 4 }}>
           <KpiCard
-            title="Extinguished into Liquid Cash"
-            value="R$ 8.450.000,00"
-            subtitle="Reconciled via Matcher 6"
-            badgeText="Zero Duplication"
-            badgeVariant="dark"
+            title="Vendas já Conciliadas em Caixa"
+            value={kpiValue(formatCurrency(sumBy(reconciled, 'netAmount')))}
+            subtitle={`${kpiValue(reconciled.length)} parcela(s) com depósito confirmado`}
             variant="lime"
             icon={<IconBuildingBank size={20} />}
           />
@@ -159,12 +229,12 @@ export default function DashboardView() {
 
       {/* Featured Bento Highlight (Clearing & Double Entry Status) */}
       <Grid container spacing={3} sx={{ mb: 4 }}>
-        <Grid item xs={12} md={7}>
+        <Grid size={{ xs: 12, lg: 7 }}>
           <BentoCard variant="dark" sx={{ height: '100%', p: 3.5 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="flex-start" sx={{ mb: 2.5 }}>
               <Box>
                 <StatusBadge variant="lime" sx={{ mb: 1.5 }}>
-                  Double-Entry Invariant Guarded
+                  Conciliação Financeira
                 </StatusBadge>
                 <Typography
                   sx={{
@@ -176,18 +246,11 @@ export default function DashboardView() {
                     mb: 1
                   }}
                 >
-                  Universal Clearing Counterbalance
+                  Liquidação Automática e Rastreabilidade
                 </Typography>
                 <Typography sx={{ color: '#919EAB', fontSize: '13px', lineHeight: 1.6, maxWidth: 540 }}>
-                  Sales ingested at D+0 are debited into{' '}
-                  <Box component="span" sx={{ color: '#F0FD63', fontWeight: 600 }}>
-                    @merchant/receivables
-                  </Box>{' '}
-                  and credited against{' '}
-                  <Box component="span" sx={{ color: '#FFFFFF', fontWeight: 600 }}>
-                    @external/acquirer_sumup
-                  </Box>
-                  . Upon Matcher 6 approval, claims are extinguished into liquid checking cash without double-credit inflation.
+                  Cada parcela capturada pelas credenciadoras é identificada pelo número do comprovante (NSU). Ao cruzar com os depósitos
+                  bancários, o valor é liquidado no seu saldo disponível de forma transparente.
                 </Typography>
               </Box>
               <Box
@@ -199,100 +262,104 @@ export default function DashboardView() {
                   display: { xs: 'none', sm: 'flex' }
                 }}
               >
-                <IconBuildingBank size={28} />
+                <IconShieldCheck size={28} />
               </Box>
             </Stack>
 
             <Stack direction="row" spacing={3} sx={{ pt: 2, borderTop: '1px solid rgba(255, 255, 255, 0.1)' }}>
               <Box>
                 <Typography sx={{ color: '#919EAB', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  Universal Clearance
+                  Credenciadoras
                 </Typography>
                 <Typography sx={{ color: '#FFFFFF', fontWeight: 600, fontSize: '14px', mt: 0.5 }}>
-                  @external/acquirer_sumup
+                  {connectionsError ? '—' : activeAcquirers.length ? activeAcquirers.join(', ') : 'Nenhuma conectada'}
                 </Typography>
               </Box>
               <Box>
                 <Typography sx={{ color: '#919EAB', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  Liquid Checking
+                  Parcelas na Agenda
                 </Typography>
                 <Typography sx={{ color: '#FFFFFF', fontWeight: 600, fontSize: '14px', mt: 0.5 }}>
-                  @merchant_alpha/checking
+                  {kpiValue(installments.length)}
                 </Typography>
               </Box>
               <Box>
                 <Typography sx={{ color: '#919EAB', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  Status
+                  Conferência de Saldo
                 </Typography>
                 <Typography sx={{ color: '#F0FD63', fontWeight: 600, fontSize: '14px', mt: 0.5 }}>
-                  Balanced 100%
+                  {kpiValue(`${reconciled.length} de ${installments.length} conciliadas`)}
                 </Typography>
               </Box>
             </Stack>
           </BentoCard>
         </Grid>
 
-        <Grid item xs={12} md={5}>
-          <BentoCard variant="white" sx={{ height: '100%', p: 3.5, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+        <Grid size={{ xs: 12, lg: 5 }}>
+          <BentoCard
+            variant="white"
+            sx={{ height: '100%', p: 3.5, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
+          >
             <Box>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
                 <Typography sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontWeight: 700, fontSize: '16px' }}>
-                  Connected Acquirers
+                  Credenciadoras Conectadas
                 </Typography>
-                <StatusBadge variant="lime">
-                  3 Active
-                </StatusBadge>
+                {!loading && !connectionsError && <StatusBadge variant="lime">{connections.length} Contrato(s)</StatusBadge>}
               </Stack>
 
-              <Stack spacing={2}>
-                {[
-                  { name: 'SumUp POS Fleet', type: 'SUMUP', status: 'Live Sync', rate: '3.50% MDR' },
-                  { name: 'Aditum Gateway', type: 'ADITUM', status: 'Live Sync', rate: '3.20% MDR' },
-                  { name: 'PagBank Online', type: 'PAGBANK', status: 'Scheduled', rate: '3.99% MDR' }
-                ].map((acq) => (
-                  <Box
-                    key={acq.name}
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      p: 1.5,
-                      borderRadius: '14px',
-                      bgcolor: '#F3F3F3'
-                    }}
-                  >
-                    <Stack direction="row" spacing={1.5} alignItems="center">
-                      <Box
-                        sx={{
-                          width: 32,
-                          height: 32,
-                          borderRadius: '10px',
-                          bgcolor: '#1D1D1D',
-                          color: '#FFFFFF',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontWeight: 700,
-                          fontSize: '11px'
-                        }}
-                      >
-                        {acq.type[0]}
-                      </Box>
-                      <Box>
-                        <Typography sx={{ fontSize: '13px', fontWeight: 600, color: '#1D1D1D' }}>
-                          {acq.name}
-                        </Typography>
-                        <Typography sx={{ fontSize: '11px', color: '#919EAB' }}>
-                          {acq.rate}
-                        </Typography>
-                      </Box>
-                    </Stack>
-                    <StatusBadge variant={acq.status === 'Live Sync' ? 'lime' : 'neutral'}>
-                      {acq.status}
-                    </StatusBadge>
-                  </Box>
-                ))}
-              </Stack>
+              <DataState
+                compact
+                loading={loading}
+                error={connectionsError}
+                empty={connections.length === 0}
+                onRetry={loadData}
+                emptyTitle="Nenhuma credenciadora conectada"
+              >
+                <Stack spacing={2}>
+                  {connections.map((conn) => (
+                    <Box
+                      key={conn.id}
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        p: 1.5,
+                        borderRadius: '14px',
+                        bgcolor: '#F3F3F3'
+                      }}
+                    >
+                      <Stack direction="row" spacing={1.5} alignItems="center">
+                        <Box
+                          sx={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: '10px',
+                            bgcolor: '#1D1D1D',
+                            color: '#FFFFFF',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 700,
+                            fontSize: '11px'
+                          }}
+                        >
+                          {(conn.acquirerType || '?')[0]}
+                        </Box>
+                        <Box>
+                          <Typography sx={{ fontSize: '13px', fontWeight: 600, color: '#1D1D1D' }}>{conn.displayName}</Typography>
+                          <Typography sx={{ fontSize: '11px', color: '#919EAB' }}>
+                            {conn.acquirerType} • Última sincronização: {conn.lastSyncAt ? formatDate(conn.lastSyncAt) : 'nunca'}
+                          </Typography>
+                        </Box>
+                      </Stack>
+                      <StatusBadge variant={conn.lastSyncStatus === 'ERROR' ? 'danger' : conn.status === 'ACTIVE' ? 'lime' : 'neutral'}>
+                        {conn.lastSyncStatus === 'ERROR' ? 'Erro na Sincronização' : conn.status === 'ACTIVE' ? 'Ativa' : conn.status}
+                      </StatusBadge>
+                    </Box>
+                  ))}
+                </Stack>
+              </DataState>
             </Box>
 
             <Button
@@ -309,7 +376,7 @@ export default function DashboardView() {
                 '&:hover': { bgcolor: 'transparent', textDecoration: 'underline' }
               }}
             >
-              Manage Acquirer Connections
+              Gerenciar Contratos de Credenciadoras
             </Button>
           </BentoCard>
         </Grid>
@@ -334,39 +401,39 @@ export default function DashboardView() {
                 letterSpacing: '-0.02em'
               }}
             >
-              Settlement Operations &amp; Installments
+              Previsão de Depósitos e Rastreio de Transações
             </Typography>
             <Typography variant="caption" sx={{ color: '#919EAB' }}>
-              Real-time audit trail of D+X clearing schedule
+              Identificação por NSU e cronograma diário de liquidação
             </Typography>
           </Box>
 
-          <Stack direction="row" spacing={1.5} alignItems="center">
+          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" gap={1}>
             {/* Acquirer Filter Pills */}
-            {['ALL', 'SUMUP', 'ADITUM', 'PAGBANK'].map((acq) => (
+            {ACQUIRER_FILTERS.map((acq) => (
               <Button
-                key={acq}
-                onClick={() => setSelectedAcquirer(acq)}
+                key={acq.id}
+                onClick={() => setSelectedAcquirer(acq.id)}
                 sx={{
                   px: 2,
                   py: 0.5,
                   borderRadius: '9999px',
                   fontSize: '11px',
-                  fontWeight: selectedAcquirer === acq ? 600 : 500,
-                  bgcolor: selectedAcquirer === acq ? '#1D1D1D' : '#F3F3F3',
-                  color: selectedAcquirer === acq ? '#FFFFFF' : '#1D1D1D',
+                  fontWeight: selectedAcquirer === acq.id ? 600 : 500,
+                  bgcolor: selectedAcquirer === acq.id ? '#1D1D1D' : '#F3F3F3',
+                  color: selectedAcquirer === acq.id ? '#FFFFFF' : '#1D1D1D',
                   '&:hover': {
-                    bgcolor: selectedAcquirer === acq ? '#1D1D1D' : '#E8E8E8'
+                    bgcolor: selectedAcquirer === acq.id ? '#1D1D1D' : '#E8E8E8'
                   }
                 }}
               >
-                {acq}
+                {acq.label}
               </Button>
             ))}
 
             <TextField
               size="small"
-              placeholder="Search NSU or brand..."
+              placeholder="Buscar NSU ou credenciadora..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               InputProps={{
@@ -375,100 +442,115 @@ export default function DashboardView() {
                     <IconSearch size={16} color="#919EAB" />
                   </InputAdornment>
                 ),
-                sx: { borderRadius: '9999px', bgcolor: '#F3F3F3', fontSize: '12px', width: { xs: 160, sm: 200 } }
+                sx: { borderRadius: '9999px', bgcolor: '#F3F3F3', fontSize: '12px', width: { xs: 200, sm: 260 } }
               }}
             />
           </Stack>
         </Stack>
 
         {/* Operations List */}
-        <Stack spacing={1.5}>
-          {filteredInstallments.map((inst) => (
-            <Box
-              key={inst.id}
-              sx={{
-                display: 'flex',
-                flexDirection: { xs: 'column', md: 'row' },
-                alignItems: { xs: 'flex-start', md: 'center' },
-                justifyContent: 'space-between',
-                p: 2,
-                borderRadius: '16px',
-                bgcolor: '#FFFFFF',
-                border: '1px solid #E8E8E8',
-                gap: 2,
-                transition: 'all 0.15s ease',
-                '&:hover': {
-                  borderColor: '#D0D0D0',
-                  boxShadow: '0 4px 16px rgba(0, 0, 0, 0.04)'
-                }
-              }}
-            >
-              {/* Col 1: Acquirer + NSU */}
-              <Stack direction="row" spacing={2} alignItems="center">
+        <DataState
+          loading={loading}
+          error={error}
+          empty={filteredInstallments.length === 0}
+          onRetry={loadData}
+          emptyTitle={installments.length === 0 ? 'Nenhuma parcela na agenda' : 'Nenhuma parcela encontrada'}
+          emptyDescription={
+            installments.length === 0
+              ? 'As parcelas aparecem aqui depois que as vendas forem importadas das credenciadoras conectadas.'
+              : 'Ajuste os filtros ou a busca para ver outras parcelas.'
+          }
+        >
+          <Stack spacing={1.5}>
+            {filteredInstallments.map((inst) => {
+              const acquirer = inst.acquirer || '';
+              const status = STATUS_LABELS[inst.status] || { label: inst.status || 'Sem status', variant: 'neutral' };
+
+              return (
                 <Box
+                  key={inst.id}
                   sx={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: '12px',
-                    bgcolor: inst.acquirer === 'SUMUP' ? '#F0FD63' : inst.acquirer === 'ADITUM' ? '#1D1D1D' : '#919EAB',
-                    color: inst.acquirer === 'SUMUP' ? '#1D1D1D' : '#FFFFFF',
                     display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontWeight: 700,
-                    fontSize: '12px',
-                    flexShrink: 0
+                    flexDirection: { xs: 'column', md: 'row' },
+                    alignItems: { xs: 'flex-start', md: 'center' },
+                    justifyContent: 'space-between',
+                    p: 2,
+                    borderRadius: '16px',
+                    bgcolor: '#FFFFFF',
+                    border: '1px solid #E8E8E8',
+                    gap: 2,
+                    transition: 'all 0.15s ease',
+                    '&:hover': {
+                      borderColor: '#D0D0D0',
+                      boxShadow: '0 4px 16px rgba(0, 0, 0, 0.04)'
+                    }
                   }}
                 >
-                  {inst.acquirer.slice(0, 3)}
-                </Box>
-                <Box>
-                  <Stack direction="row" spacing={1} alignItems="center">
-                    <Typography sx={{ fontWeight: 700, fontSize: '13px', color: '#1D1D1D' }}>
-                      NSU {inst.nsu}
-                    </Typography>
-                    <StatusBadge variant={inst.acquirer === 'SUMUP' ? 'lime' : 'neutral'}>
-                      {inst.acquirer}
-                    </StatusBadge>
+                  {/* Col 1: Acquirer + NSU */}
+                  <Stack direction="row" spacing={2} alignItems="center">
+                    <Box
+                      sx={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: '12px',
+                        bgcolor: acquirer === 'SUMUP' ? '#F0FD63' : acquirer === 'ADITUM' ? '#1D1D1D' : '#919EAB',
+                        color: acquirer === 'SUMUP' ? '#1D1D1D' : '#FFFFFF',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontWeight: 700,
+                        fontSize: '12px',
+                        flexShrink: 0
+                      }}
+                    >
+                      {acquirer.slice(0, 3)}
+                    </Box>
+                    <Box>
+                      <Stack direction="row" spacing={1} alignItems="center">
+                        <Typography sx={{ fontWeight: 700, fontSize: '13px', color: '#1D1D1D' }}>NSU #{inst.nsu}</Typography>
+                        <StatusBadge variant={acquirer === 'SUMUP' ? 'lime' : 'neutral'}>{acquirer}</StatusBadge>
+                      </Stack>
+                      <Typography sx={{ fontSize: '11px', color: '#919EAB', mt: 0.25 }}>
+                        Parcela {inst.installmentNumber}
+                        {inst.accountName ? ` • ${inst.accountName}` : ''}
+                      </Typography>
+                    </Box>
                   </Stack>
-                  <Typography sx={{ fontSize: '11px', color: '#919EAB', mt: 0.25 }}>
-                    {inst.card_brand} • Installment {inst.installment_number}/{inst.total_installments}
-                  </Typography>
+
+                  {/* Col 2: Date + Schedule */}
+                  <Box>
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      <IconCalendarEvent size={15} color="#919EAB" />
+                      <Typography sx={{ fontSize: '12px', color: '#1D1D1D', fontWeight: 600 }}>
+                        Previsão: {formatDate(inst.expectedSettlementDate)}
+                      </Typography>
+                    </Stack>
+                    {inst.actualSettlementDate && (
+                      <Typography sx={{ fontSize: '11px', color: '#919EAB', mt: 0.25 }}>
+                        Depositado em {formatDate(inst.actualSettlementDate)}
+                      </Typography>
+                    )}
+                  </Box>
+
+                  {/* Col 3: Gross / Fee / Net */}
+                  <Box sx={{ textAlign: { xs: 'left', md: 'right' } }}>
+                    <Typography sx={{ fontWeight: 700, fontSize: '14px', color: '#1D1D1D' }}>
+                      {formatCurrency(inst.netAmount)} (Líquido)
+                    </Typography>
+                    <Typography sx={{ fontSize: '11px', color: '#919EAB' }}>
+                      Bruto: {formatCurrency(inst.grossAmount)} | Taxa MDR: {formatCurrency(inst.mdrFee)}
+                    </Typography>
+                  </Box>
+
+                  {/* Col 4: Status Badge */}
+                  <Box sx={{ alignSelf: { xs: 'flex-start', md: 'center' } }}>
+                    <StatusBadge variant={status.variant}>{status.label}</StatusBadge>
+                  </Box>
                 </Box>
-              </Stack>
-
-              {/* Col 2: Date + Schedule */}
-              <Box>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <IconCalendarEvent size={15} color="#919EAB" />
-                  <Typography sx={{ fontSize: '12px', color: '#1D1D1D', fontWeight: 600 }}>
-                    Expected: {inst.expected_settlement_date}
-                  </Typography>
-                </Stack>
-                <Typography sx={{ fontSize: '11px', color: '#919EAB', mt: 0.25 }}>
-                  {inst.account_alias}
-                </Typography>
-              </Box>
-
-              {/* Col 3: Gross / Fee / Net */}
-              <Box sx={{ textAlign: { xs: 'left', md: 'right' } }}>
-                <Typography sx={{ fontWeight: 700, fontSize: '14px', color: '#1D1D1D' }}>
-                  {formatCurrency(inst.net_amount)} (Net)
-                </Typography>
-                <Typography sx={{ fontSize: '11px', color: '#919EAB' }}>
-                  Gross: {formatCurrency(inst.gross_amount)} | Fee: {formatCurrency(inst.mdr_fee)}
-                </Typography>
-              </Box>
-
-              {/* Col 4: Status Badge */}
-              <Box sx={{ alignSelf: { xs: 'flex-start', md: 'center' } }}>
-                <StatusBadge variant={inst.status === 'RECONCILED' ? 'lime' : 'pending'}>
-                  {inst.status === 'RECONCILED' ? 'Reconciled & Cleared' : 'Pending D+X'}
-                </StatusBadge>
-              </Box>
-            </Box>
-          ))}
-        </Stack>
+              );
+            })}
+          </Stack>
+        </DataState>
       </BentoCard>
     </Box>
   );

@@ -92,13 +92,8 @@ func (m *MockRepository) FindInstallmentByReceivableCode(ctx context.Context, ac
 	return args.Get(0).(*domain.Installment), args.Error(1)
 }
 
-func (m *MockRepository) ListPendingInstallmentsForMatcher(ctx context.Context, windowStart, windowEnd time.Time, limit int) ([]domain.Installment, error) {
-	args := m.Called(ctx, windowStart, windowEnd, limit)
-	return args.Get(0).([]domain.Installment), args.Error(1)
-}
-
-func (m *MockRepository) MarkInstallmentUploadedToMatcher(ctx context.Context, installmentID, matcherRecordID string) error {
-	args := m.Called(ctx, installmentID, matcherRecordID)
+func (m *MockRepository) UpdateInstallmentFundingTxID(ctx context.Context, installmentID, txID string) error {
+	args := m.Called(ctx, installmentID, txID)
 	return args.Error(0)
 }
 
@@ -107,8 +102,8 @@ func (m *MockRepository) UpdateInstallmentReceivableTxID(ctx context.Context, in
 	return args.Error(0)
 }
 
-func (m *MockRepository) MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, matcherRunID string, settlementDate time.Time) error {
-	args := m.Called(ctx, installmentID, midazSettlementTxID, matcherRunID, settlementDate)
+func (m *MockRepository) MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, reconciliationID string, settlementDate time.Time) error {
+	args := m.Called(ctx, installmentID, midazSettlementTxID, reconciliationID, settlementDate)
 	return args.Error(0)
 }
 
@@ -117,37 +112,8 @@ func (m *MockRepository) GetReceivablesCalendar(ctx context.Context, filter doma
 	return args.Get(0).([]domain.Installment), args.Error(1)
 }
 
-type MockMatcherClient struct {
-	mock.Mock
-}
-
-func (m *MockMatcherClient) EnsureContextAndSources(ctx context.Context) (string, string, string, error) {
-	args := m.Called(ctx)
-	return args.String(0), args.String(1), args.String(2), args.Error(3)
-}
-
-func (m *MockMatcherClient) UploadExpectedReceivables(ctx context.Context, contextID, sourceAID string, records []domain.MatcherSourceRecord) error {
-	args := m.Called(ctx, contextID, sourceAID, records)
-	return args.Error(0)
-}
-
-func (m *MockMatcherClient) TriggerReconciliationRun(ctx context.Context, contextID string) (string, error) {
-	args := m.Called(ctx, contextID)
-	return args.String(0), args.Error(1)
-}
-
-func (m *MockMatcherClient) HealthCheck(ctx context.Context) error {
-	args := m.Called(ctx)
-	return args.Error(0)
-}
-
 type MockMidazClient struct {
 	mock.Mock
-}
-
-func (m *MockMidazClient) EnsureClearingAccount(ctx context.Context, organizationID, ledgerID string, acquirer domain.AcquirerType) (string, error) {
-	args := m.Called(ctx, organizationID, ledgerID, acquirer)
-	return args.String(0), args.Error(1)
 }
 
 func (m *MockMidazClient) EnsureAcquirerInternalAccount(ctx context.Context, organizationID, ledgerID string, acquirer domain.AcquirerType) (string, error) {
@@ -180,12 +146,25 @@ func (m *MockMidazClient) PostMultiSourceTransaction(ctx context.Context, organi
 	return args.String(0), args.Error(1)
 }
 
-func (m *MockMidazClient) ListExternalAccounts(ctx context.Context, organizationID, ledgerID string) ([]domain.ExternalAccount, error) {
-	args := m.Called(ctx, organizationID, ledgerID)
+func (m *MockRepository) ListInstallmentsBySale(ctx context.Context, connectionID, nsu string) ([]domain.Installment, error) {
+	args := m.Called(ctx, connectionID, nsu)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
-	return args.Get(0).([]domain.ExternalAccount), args.Error(1)
+	return args.Get(0).([]domain.Installment), args.Error(1)
 }
 
+func (m *MockRepository) MarkInstallmentReversed(ctx context.Context, installmentID string, reversal domain.InstallmentReversal) error {
+	args := m.Called(ctx, installmentID, reversal)
+	return args.Error(0)
+}
 
+func (m *MockMidazClient) CancelTransaction(ctx context.Context, organizationID, ledgerID, transactionID string) error {
+	args := m.Called(ctx, organizationID, ledgerID, transactionID)
+	return args.Error(0)
+}
+
+func (m *MockMidazClient) RevertTransaction(ctx context.Context, organizationID, ledgerID, transactionID string) (string, error) {
+	args := m.Called(ctx, organizationID, ledgerID, transactionID)
+	return args.String(0), args.Error(1)
+}

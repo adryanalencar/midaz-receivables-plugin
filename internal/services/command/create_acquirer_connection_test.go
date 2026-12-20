@@ -39,7 +39,7 @@ func TestCreateAcquirerConnectionHandler_Execute(t *testing.T) {
 		repo := new(MockRepository)
 
 		repo.On("FindReceivablesAccountByID", mock.Anything, "acc_123").
-			Return(&domain.ReceivablesAccount{ID: "acc_123", AccountAlias: "@merchant/receivables"}, nil)
+			Return(&domain.ReceivablesAccount{ID: "acc_123", AccountAlias: "@merchant_receivables"}, nil)
 
 		var savedConn *domain.AcquirerConnection
 		repo.On("CreateAcquirerConnection", mock.Anything, mock.MatchedBy(func(conn *domain.AcquirerConnection) bool {

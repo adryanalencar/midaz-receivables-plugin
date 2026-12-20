@@ -1,0 +1,249 @@
+//go:build integration
+
+package midaz
+
+// Client tests: run the plugin's real MidazClient (internal/adapters/http/out)
+// against the real Midaz. They describe the EXPECTED behaviour in the new
+// pattern (single @external/BRL, "_" in aliases). A failure here is a bug in
+// the client (or a domain alias still using "/"), not in the test.
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/http/out"
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/bootstrap"
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+)
+
+func newClient(l Ledger) *out.MidazClient {
+	cfg := &bootstrap.Config{
+		MidazOnboardingURL:  onboardingURL(),
+		MidazTransactionURL: transactionURL(),
+		MidazOrganizationID: l.OrgID,
+		MidazLedgerID:       l.LedgerID,
+	}
+	return out.NewMidazClient(cfg, nil)
+}
+
+func TestClient_CheckAccountExists(t *testing.T) {
+	l := NewLedger(t)
+	c := newClient(l)
+	ctx := context.Background()
+
+	alias := uniq("@receivables")
+	l.MustAccount(t, alias, "deposit", "")
+
+	ok, err := c.CheckAccountExists(ctx, l.OrgID, l.LedgerID, alias)
+	if err != nil || !ok {
+		t.Fatalf("existing alias: want true,nil got %v,%v", ok, err)
+	}
+
+	ok, err = c.CheckAccountExists(ctx, l.OrgID, l.LedgerID, "@does_not_exist")
+	if err != nil {
+		t.Fatalf("missing alias: unexpected error %v", err)
+	}
+	if ok {
+		t.Fatalf("missing alias reported as existing (GET /accounts?alias= ignores the filter; use /accounts/alias/{alias})")
+	}
+}
+
+func TestClient_CreateAccountAndSubAccount(t *testing.T) {
+	l := NewLedger(t)
+	c := newClient(l)
+	ctx := context.Background()
+
+	parentAlias := uniq("@receivables")
+	parentID, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, parentAlias, "Receivables", "deposit", nil)
+	if err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	if _, err := uuid.Parse(parentID); err != nil {
+		t.Fatalf("CreateAccount should return the Midaz account id, got %q", parentID)
+	}
+
+	childAlias := uniq("@receivables_sumup")
+	childID, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, childAlias, "Receivables SumUp", "deposit", &parentID)
+	if err != nil {
+		t.Fatalf("create sub-account: %v", err)
+	}
+	got := l.AccountByAlias(t, childAlias)
+	if got.Status != http.StatusOK || got.JSON(t)["parentAccountId"] != parentID || got.JSON(t)["id"] != childID {
+		t.Fatalf("sub-account not linked to parent: %s", got)
+	}
+
+	t.Run("creating again is not an error", func(t *testing.T) {
+		if _, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, childAlias, "again", "deposit", &parentID); err != nil {
+			t.Fatalf("duplicate create: %v", err)
+		}
+	})
+}
+
+func TestClient_EnsureAcquirerInternalAccount(t *testing.T) {
+	l := NewLedger(t)
+	c := newClient(l)
+	alias, err := c.EnsureAcquirerInternalAccount(context.Background(), l.OrgID, l.LedgerID, domain.AcquirerSumUp)
+	if err != nil {
+		t.Fatalf("EnsureAcquirerInternalAccount(SUMUP): %v", err)
+	}
+	if r := l.AccountByAlias(t, alias); r.Status != http.StatusOK {
+		t.Fatalf("returned alias %q does not exist in Midaz: %s", alias, r)
+	}
+}
+
+func TestClient_PostTransactionFromExternalBRL(t *testing.T) {
+	l := NewLedger(t)
+	c := newClient(l)
+	acc := uniq("@receivables_sumup")
+	l.MustAccount(t, acc, "deposit", "")
+
+	id, err := c.PostTransaction(context.Background(), l.OrgID, l.LedgerID, &domain.MidazTransactionPayload{
+		Description:             "sale ingestion",
+		Code:                    "SALE-" + uuid.NewString(),
+		Amount:                  decimal.RequireFromString("100.00"),
+		AssetCode:               "BRL",
+		SourceAccountAlias:      ExternalBRL,
+		DestinationAccountAlias: acc,
+		Metadata:                map[string]any{"nsu": "123"},
+	})
+	if err != nil {
+		t.Fatalf("PostTransaction: %v", err)
+	}
+	if _, err := uuid.Parse(id); err != nil {
+		t.Fatalf("PostTransaction should return the Midaz transaction id, got %q", id)
+	}
+	l.AssertBalance(t, acc, "100", "0")
+}
+
+func TestClient_PendingAndCommit(t *testing.T) {
+	l := NewLedger(t)
+	c := newClient(l)
+	ctx := context.Background()
+	src := uniq("@receivables_sumup")
+	dst := uniq("@bank_itau")
+	fee := uniq("@fees_sumup")
+	l.MustAccount(t, src, "deposit", "")
+	l.MustAccount(t, dst, "deposit", "")
+	l.MustAccount(t, fee, "deposit", "")
+	l.Fund(t, src, "100.00")
+
+	id, err := c.PostTransaction(ctx, l.OrgID, l.LedgerID, &domain.MidazTransactionPayload{
+		Description:             "settlement",
+		Code:                    "SET-" + uuid.NewString(),
+		Amount:                  decimal.RequireFromString("50.00"),
+		SourceAccountAlias:      src,
+		DestinationAccountAlias: dst,
+		FeeAmount:               decimal.RequireFromString("1.50"),
+		FeeAccountAlias:         fee,
+		Pending:                 true,
+	})
+	if err != nil {
+		t.Fatalf("pending PostTransaction: %v", err)
+	}
+	l.AssertBalance(t, src, "50", "50")
+
+	if err := c.CommitTransaction(ctx, l.OrgID, l.LedgerID, id); err != nil {
+		t.Fatalf("CommitTransaction: %v", err)
+	}
+	l.AssertBalance(t, src, "50", "0")
+	l.AssertBalance(t, dst, "48.5", "0")
+	l.AssertBalance(t, fee, "1.5", "0")
+
+	t.Run("commit retry is idempotent", func(t *testing.T) {
+		if err := c.CommitTransaction(ctx, l.OrgID, l.LedgerID, id); err != nil {
+			t.Fatalf("second CommitTransaction should be a no-op, got: %v", err)
+		}
+	})
+}
+
+func TestClient_PostTransactionRetryDoesNotDoublePost(t *testing.T) {
+	l := NewLedger(t)
+	c := newClient(l)
+	acc := uniq("@receivables_sumup")
+	l.MustAccount(t, acc, "deposit", "")
+
+	p := &domain.MidazTransactionPayload{
+		Description:             "sale ingestion",
+		Code:                    "SALE-" + uuid.NewString(),
+		Amount:                  decimal.RequireFromString("10.00"),
+		SourceAccountAlias:      ExternalBRL,
+		DestinationAccountAlias: acc,
+		Metadata:                map[string]any{"sale_id": "S-1"},
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := c.PostTransaction(context.Background(), l.OrgID, l.LedgerID, p); err != nil {
+			t.Fatalf("post #%d: %v", i+1, err)
+		}
+	}
+	l.AssertBalance(t, acc, "10", "0")
+
+	t.Run("two different sales with the same amount are both posted", func(t *testing.T) {
+		p2 := *p
+		p2.Code = "SALE-" + uuid.NewString()
+		p2.Metadata = map[string]any{"sale_id": "S-2"}
+		if _, err := c.PostTransaction(context.Background(), l.OrgID, l.LedgerID, &p2); err != nil {
+			t.Fatalf("second sale: %v", err)
+		}
+		l.AssertBalance(t, acc, "20", "0")
+	})
+}
+
+// TestClient_MultiSourceNto1 exercises the settlement N:1 through the client:
+// the same receivables account repeated once per receivable, each leg with
+// its own metadata, net to the bank and MDR to the fee account.
+func TestClient_MultiSourceNto1(t *testing.T) {
+	l := NewLedger(t)
+	c := newClient(l)
+	recv := uniq("@receivables_sumup")
+	bank := uniq("@bank_itau")
+	fee := uniq("@fees_sumup")
+	l.MustAccount(t, recv, "deposit", "")
+	l.MustAccount(t, bank, "deposit", "")
+	l.MustAccount(t, fee, "deposit", "")
+	l.Fund(t, recv, "100.00")
+
+	id, err := c.PostMultiSourceTransaction(context.Background(), l.OrgID, l.LedgerID, &domain.MultiSourceTransactionPayload{
+		Description: "settlement batch",
+		Code:        "SETTLE-" + uuid.NewString(),
+		TotalAmount: decimal.RequireFromString("60.00"),
+		AssetCode:   "BRL",
+		Sources: []domain.TransactionSourceLeg{
+			{AccountAlias: recv, Amount: decimal.RequireFromString("10.00"), Description: "R1", Metadata: map[string]any{"receivable_id": "R1"}},
+			{AccountAlias: recv, Amount: decimal.RequireFromString("20.00"), Description: "R2", Metadata: map[string]any{"receivable_id": "R2"}},
+			{AccountAlias: recv, Amount: decimal.RequireFromString("30.00"), Description: "R3", Metadata: map[string]any{"receivable_id": "R3"}},
+		},
+		DestinationAccountAlias: bank,
+		Deductions: []domain.TransactionDestinationLeg{
+			{AccountAlias: fee, Amount: decimal.RequireFromString("1.80"), Description: "MDR"},
+		},
+		Metadata: map[string]any{"settlement_id": "S1"},
+	})
+	if err != nil {
+		t.Fatalf("PostMultiSourceTransaction: %v", err)
+	}
+	l.AssertBalance(t, recv, "40", "0")
+	l.AssertBalance(t, bank, "58.2", "0")
+	l.AssertBalance(t, fee, "1.8", "0")
+
+	if _, err := uuid.Parse(id); err != nil {
+		t.Fatalf("should return the Midaz transaction id, got %q", id)
+	}
+	seen := map[string]bool{}
+	for _, op := range l.Operations(t, id) {
+		if op["accountAlias"] == recv {
+			if md, ok := op["metadata"].(map[string]any); ok {
+				if rid, ok := md["receivable_id"].(string); ok {
+					seen[rid] = true
+				}
+			}
+		}
+	}
+	for _, rid := range []string{"R1", "R2", "R3"} {
+		if !seen[rid] {
+			t.Errorf("leg metadata receivable_id=%s was not sent to Midaz (operations lose per-receivable traceability)", rid)
+		}
+	}
+}

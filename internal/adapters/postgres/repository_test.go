@@ -24,9 +24,8 @@ func TestCreateReceivablesAccount(t *testing.T) {
 		OrganizationID:       "org-001",
 		LedgerID:             "led-001",
 		MidazAccountID:       "mid-acc-001",
-		AccountAlias:         "@merchant_alpha/receivables",
-		CheckingAccountAlias: "@merchant_alpha/checking",
-		ExternalAccountAlias: "@external/BRL:custom",
+		AccountAlias:         "@merchant_alpha_receivables",
+		CheckingAccountAlias: "@merchant_alpha_of_sicredi",
 		Name:                 "Receivables - Merchant Alpha",
 		Status:               "ACTIVE",
 	}
@@ -34,8 +33,8 @@ func TestCreateReceivablesAccount(t *testing.T) {
 	mock.ExpectExec("INSERT INTO receivables_accounts").
 		WithArgs(
 			account.ID, account.OrganizationID, account.LedgerID, account.MidazAccountID, account.ParentAccountID,
-			nil, account.AccountAlias, account.ExternalAccountAlias, nil, nil, account.CheckingAccountAlias,
-			nil, account.Name, account.Status, sqlmock.AnyArg(), sqlmock.AnyArg(),
+			nil, account.AccountAlias, nil, nil, account.CheckingAccountAlias,
+			account.Name, account.Status, sqlmock.AnyArg(), sqlmock.AnyArg(),
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
@@ -54,12 +53,12 @@ func TestFindReceivablesAccountByID(t *testing.T) {
 	now := time.Now().UTC()
 	rows := sqlmock.NewRows([]string{
 		"id", "organization_id", "ledger_id", "midaz_account_id", "parent_account_id",
-		"mother_account_alias", "account_alias", "external_account_alias", "mdr_revenue_account_alias", "fee_account_alias", "checking_account_alias",
-		"matcher_context_id", "name", "status", "created_at", "updated_at",
+		"mother_account_alias", "account_alias", "mdr_revenue_account_alias", "fee_account_alias", "checking_account_alias",
+		"name", "status", "created_at", "updated_at",
 	}).AddRow(
 		"acc-001", "org-001", "led-001", "mid-acc-001", nil,
-		nil, "@merchant_alpha/receivables", "@external/BRL:custom", "@merchant_alpha/receivables/mdr_revenue", "@merchant_alpha/receivables/fees", "@merchant_alpha/checking",
-		nil, "Receivables - Alpha", "ACTIVE", now, now,
+		nil, "@merchant_alpha_receivables", "@merchant_alpha_receivables_mdr", "@merchant_alpha_receivables_fees", "@merchant_alpha_of_sicredi",
+		"Receivables - Alpha", "ACTIVE", now, now,
 	)
 
 	mock.ExpectQuery("SELECT (.+) FROM receivables_accounts WHERE id = \\$1").
@@ -70,7 +69,8 @@ func TestFindReceivablesAccountByID(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, acc)
 	assert.Equal(t, "acc-001", acc.ID)
-	assert.Equal(t, "@merchant_alpha/receivables", acc.AccountAlias)
+	assert.Equal(t, "@merchant_alpha_receivables", acc.AccountAlias)
+	assert.Equal(t, "@merchant_alpha_receivables_mdr", acc.MDRRevenueAccountAlias)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -185,7 +185,7 @@ func TestSaveSaleWithInstallments(t *testing.T) {
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("sale-001"))
 
-	mock.ExpectExec("INSERT INTO receivables_installments").
+	mock.ExpectQuery("INSERT INTO receivables_installments").
 		WithArgs(
 			sale.Installments[0].ID, "sale-001", sale.ConnectionID, sale.ReceivablesAccountID,
 			sale.Acquirer, sale.NSU, 1,
@@ -193,7 +193,8 @@ func TestSaveSaleWithInstallments(t *testing.T) {
 			sale.Installments[0].ExpectedSettlementDate, domain.InstallmentStatusPendingSettlement,
 			nil, sqlmock.AnyArg(), sqlmock.AnyArg(),
 		).
-		WillReturnResult(sqlmock.NewResult(1, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "midaz_funding_tx_id", "midaz_receivable_tx_id"}).
+			AddRow("inst-001", "PENDING_SETTLEMENT", nil, nil))
 
 	mock.ExpectCommit()
 
@@ -211,10 +212,10 @@ func TestMarkInstallmentReconciled(t *testing.T) {
 
 	settlementDate := time.Now().UTC()
 	mock.ExpectExec("UPDATE receivables_installments SET status = 'RECONCILED'").
-		WithArgs("inst-001", "midaz-settle-tx-001", "matcher-run-001", settlementDate).
+		WithArgs("inst-001", "midaz-settle-tx-001", "reconciliation-001", settlementDate).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
-	err = repo.MarkInstallmentReconciled(context.Background(), "inst-001", "midaz-settle-tx-001", "matcher-run-001", settlementDate)
+	err = repo.MarkInstallmentReconciled(context.Background(), "inst-001", "midaz-settle-tx-001", "reconciliation-001", settlementDate)
 	assert.NoError(t, err)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
@@ -236,14 +237,14 @@ func TestGetReceivablesCalendar(t *testing.T) {
 		"gross_amount", "mdr_fee", "net_amount",
 		"expected_settlement_date", "actual_settlement_date", "status",
 		"midaz_receivable_tx_id", "midaz_settlement_tx_id",
-		"matcher_record_id", "matcher_run_id",
+		"reconciliation_id",
 		"created_at", "updated_at",
 	}).AddRow(
 		"inst-001", "sale-001", "conn-001", "acc-001",
 		"SUMUP", "NSU-987654", 1,
 		decimal.NewFromFloat(100.00), decimal.NewFromFloat(3.00), decimal.NewFromFloat(97.00),
 		expectedDate, nil, status,
-		nil, nil, nil, nil,
+		nil, nil, nil,
 		now, now,
 	)
 
@@ -262,4 +263,63 @@ func TestGetReceivablesCalendar(t *testing.T) {
 	assert.Equal(t, "SUMUP", string(installments[0].Acquirer))
 	assert.Equal(t, "97", installments[0].NetAmount.String())
 	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestSaveSaleWithInstallments_ReprocessedSaleReturnsPersistedState: when the same sale arrives
+// again, the upsert must hand back the existing installment (its ID and the Midaz transactions
+// already posted), not the freshly generated values, so the ingest can skip what was booked.
+func TestSaveSaleWithInstallments_ReprocessedSaleReturnsPersistedState(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	repo := NewRepository(db)
+	amount := decimal.NewFromFloat(100.00)
+	sale := &domain.Sale{
+		ConnectionID:      "conn-001",
+		Acquirer:          domain.AcquirerSumUp,
+		NSU:               "NSU-1",
+		GrossAmount:       amount,
+		InstallmentsCount: 1,
+		Installments: []domain.Installment{
+			{InstallmentNumber: 1, GrossAmount: amount, ExpectedSettlementDate: time.Now().UTC()},
+		},
+	}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("INSERT INTO acquirer_sales").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("existing-sale"))
+	mock.ExpectQuery("INSERT INTO receivables_installments").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "midaz_funding_tx_id", "midaz_receivable_tx_id"}).
+			AddRow("existing-inst", "RECONCILED", "fund-tx-uuid", "rec-tx-uuid"))
+	mock.ExpectCommit()
+
+	require.NoError(t, repo.SaveSaleWithInstallments(context.Background(), sale))
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	inst := sale.Installments[0]
+	assert.Equal(t, "existing-sale", sale.ID)
+	assert.Equal(t, "existing-inst", inst.ID)
+	assert.Equal(t, domain.InstallmentStatusReconciled, inst.Status)
+	require.NotNil(t, inst.MidazFundingTxID)
+	assert.Equal(t, "fund-tx-uuid", *inst.MidazFundingTxID)
+	require.NotNil(t, inst.MidazReceivableTxID)
+	assert.Equal(t, "rec-tx-uuid", *inst.MidazReceivableTxID)
+}
+
+func TestUpdateInstallmentFundingTxID(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	repo := NewRepository(db)
+	mock.ExpectExec("UPDATE receivables_installments").
+		WithArgs("inst-1", "fund-tx").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	require.NoError(t, repo.UpdateInstallmentFundingTxID(context.Background(), "inst-1", "fund-tx"))
+
+	mock.ExpectExec("UPDATE receivables_installments").
+		WithArgs("missing", "fund-tx").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	assert.ErrorIs(t, repo.UpdateInstallmentFundingTxID(context.Background(), "missing", "fund-tx"), ErrInstallmentNotFound)
 }

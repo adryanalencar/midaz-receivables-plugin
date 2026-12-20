@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 
 	libCommons "github.com/LerianStudio/lib-commons/v2/commons"
@@ -34,7 +35,7 @@ func main() {
 
 	// 4. Validate Configuration
 	if err := cfg.Validate(); err != nil {
-		logger.Warnf("Configuration validation warning: %v", err)
+		logger.Fatalf("Invalid configuration: %v", err)
 	}
 
 	// 5. Initialize PostgreSQL Database, Run Migrations & Setup Repository
@@ -85,8 +86,7 @@ func main() {
 		}
 	}
 
-	// 9. Matcher 6 Reconciliation Client & Open Finance Internal Client
-	matcherClient := httpOut.NewMatcherClient(cfg, nil)
+	// 9. Open Finance Internal Client (releases the held bank line after settlement)
 	openFinanceClient := httpOut.NewOpenFinanceClient(cfg, nil)
 
 	// 10. CQRS Command & Query Handlers
@@ -94,45 +94,72 @@ func main() {
 	var createConnectionHandler *command.CreateAcquirerConnectionHandler
 	var ingestSaleHandler *command.IngestAcquirerSaleHandler
 	var settleMatchedHandler *command.SettleMatchedReceivableHandler
-	var uploadMatcherHandler *command.UploadReceivablesToMatcherHandler
+	var reverseSaleHandler *command.ReverseAcquirerSaleHandler
 	var calendarHandler *query.GetCalendarHandler
-	var matcherWorker *workers.MatcherUploadWorker
+	var syncSalesHandler *command.SyncAcquirerSalesHandler
+	var importEdiHandler *command.ImportAditumEdiHandler
+	backgroundWorkers := make([]bootstrap.BackgroundWorker, 0, 1)
 
 	if repo != nil {
-		createAccountHandler = command.NewCreateReceivablesAccountHandler(repo, midazClient, matcherClient, cfg)
+		createAccountHandler = command.NewCreateReceivablesAccountHandler(repo, midazClient, cfg)
 		ingestSaleHandler = command.NewIngestAcquirerSaleHandler(repo, midazClient, cfg)
 		settleMatchedHandler = command.NewSettleMatchedReceivableHandler(repo, midazClient).WithOpenFinanceNotifier(openFinanceClient)
-		uploadMatcherHandler = command.NewUploadReceivablesToMatcherHandler(repo, matcherClient)
+		reverseSaleHandler = command.NewReverseAcquirerSaleHandler(repo, midazClient, cfg)
 		calendarHandler = query.NewGetCalendarHandler(repo)
 
 		if encryptor != nil {
 			createConnectionHandler = command.NewCreateAcquirerConnectionHandler(repo, providerFactory, encryptor)
+			syncSalesHandler = command.NewSyncAcquirerSalesHandler(repo, providerFactory, encryptor, ingestSaleHandler, cfg)
+			importEdiHandler = command.NewImportAditumEdiHandler(repo, encryptor, ingestSaleHandler, cfg)
 		}
 
-		matcherWorker = workers.NewMatcherUploadWorker(cfg, uploadMatcherHandler)
+		switch {
+		case !cfg.SalesSyncEnabled:
+			logger.Infof("Acquirer sales sync worker disabled (SALES_SYNC_ENABLED=false)")
+		case syncSalesHandler == nil:
+			logger.Warnf("Acquirer sales sync worker not started: CREDENTIALS_ENCRYPTION_KEY is not configured")
+		default:
+			ediImporter := func(ctx context.Context, connectionID, fileName string, data []byte) (*command.EdiImportResult, error) {
+				return importEdiHandler.Execute(ctx, connectionID, fileName, bytes.NewReader(data))
+			}
+			backgroundWorkers = append(backgroundWorkers, workers.NewSalesSyncWorker(cfg, repo, syncSalesHandler, ediImporter))
+			logger.Infof("Acquirer sales sync worker enabled (tick %ds, backfill %dd, overlap %dh, EDI inbox %q)",
+				cfg.SalesSyncTickSeconds, cfg.SalesSyncInitialBackfillDays, cfg.SalesSyncOverlapHours, cfg.AditumEdiInboxDir)
+		}
 	}
 
 	// 11. Inbound HTTP Adapters & Handlers
 	manifestHandler := httpIn.NewManifestHandler(cfg)
 	accountHandler := httpIn.NewAccountHandler(cfg, repo, createAccountHandler, calendarHandler, midazClient)
-	connectionHandler := httpIn.NewConnectionHandler(cfg, repo, createConnectionHandler, ingestSaleHandler, providerFactory, encryptor)
-	matcherWebhookHandler := httpIn.NewMatcherWebhookHandler(cfg, settleMatchedHandler)
-	acquirerWebhookHandler := httpIn.NewAcquirerWebhookHandler(cfg, repo, ingestSaleHandler, providerFactory, encryptor)
+	connectionHandler := httpIn.NewConnectionHandler(cfg, repo, createConnectionHandler, ingestSaleHandler, providerFactory, encryptor).
+		WithLogger(logger).
+		WithSalesSync(syncSalesHandler, importEdiHandler)
+	var settlementHandler *httpIn.SettlementHandler
+	if repo != nil {
+		settlementHandler = httpIn.NewSettlementHandler(cfg, repo, settleMatchedHandler)
+	}
+	acquirerWebhookHandler := httpIn.NewAcquirerWebhookHandler(cfg, repo, ingestSaleHandler, providerFactory, encryptor).
+		WithReverseSaleHandler(reverseSaleHandler)
 
 	router := httpIn.NewRouter(
 		manifestHandler,
 		accountHandler,
 		connectionHandler,
-		matcherWebhookHandler,
+		settlementHandler,
 		acquirerWebhookHandler,
+		cfg.InternalAPIToken,
 	)
+
+	httpIn.RegisterSaleReversalRoutes(router, httpIn.NewSaleReversalHandler(cfg, reverseSaleHandler))
 
 	// 12. Run Service with Graceful Shutdown
 	service := &bootstrap.Service{
 		FiberApp: router,
 		Config:   cfg,
 		Logger:   logger,
-		Worker:   matcherWorker,
+	}
+	if len(backgroundWorkers) > 0 {
+		service.Worker = workers.NewGroup(backgroundWorkers...)
 	}
 
 	service.Run()

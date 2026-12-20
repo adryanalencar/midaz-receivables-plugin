@@ -7,14 +7,18 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/providers/webhookauth"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/shopspring/decimal"
 )
 
 var (
 	ErrMissingToken = errors.New("pagbank: token or api_key is required in credentials")
+	// ErrSalesPageTruncated means the charges listing returned a full page and sales may be missing.
+	ErrSalesPageTruncated = errors.New("pagbank: charges page is full, results may be truncated")
 )
 
 type Adapter struct {
@@ -86,7 +90,7 @@ func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCreden
 
 	limit := filter.Limit
 	if limit <= 0 || limit > 100 {
-		limit = 50
+		limit = 100
 	}
 
 	endpoint := fmt.Sprintf("%s/charges?limit=%d", a.baseURL, limit)
@@ -121,6 +125,15 @@ func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCreden
 		return nil, fmt.Errorf("pagbank: failed to decode charges response: %w", err)
 	}
 
+	// The charges listing has no pagination cursor. A full page means sales may have been
+	// cut off, so fail loudly instead of silently dropping them; the sync worker queries
+	// one-day windows, so this only trips on days with more sales than one page holds.
+	if len(chargesResp.Charges) >= limit {
+		return nil, fmt.Errorf("%w: %d charges returned for %s..%s with page size %d",
+			ErrSalesPageTruncated, len(chargesResp.Charges),
+			filter.StartDate.Format("2006-01-02"), filter.EndDate.Format("2006-01-02"), limit)
+	}
+
 	sales := make([]domain.Sale, 0, len(chargesResp.Charges))
 	for _, charge := range chargesResp.Charges {
 		if charge.Status != "PAID" && charge.Status != "AUTHORIZED" {
@@ -128,7 +141,7 @@ func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCreden
 		}
 		sale, err := NormalizeSale(&charge, "", "")
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("pagbank: failed to normalize charge %s: %w", charge.ID, err)
 		}
 		sales = append(sales, *sale)
 	}
@@ -191,7 +204,24 @@ func (a *Adapter) FetchPayoutSchedule(ctx context.Context, creds *domain.Connect
 }
 
 // ParseWebhook processes inbound PagBank notification webhooks.
+// PagBank signs each notification with "x-authenticity-token": the hex SHA-256 of
+// "<account token>-<raw body>". Requests without a valid token are rejected.
 func (a *Adapter) ParseWebhook(ctx context.Context, creds *domain.ConnectionCredentials, headers map[string]string, body []byte) (*domain.WebhookEvent, error) {
+	token := ""
+	if creds != nil {
+		token = a.getToken(creds)
+	}
+	if token == "" {
+		return nil, fmt.Errorf("pagbank: connection has no token configured: %w", domain.ErrWebhookUnauthorized)
+	}
+	signed := make([]byte, 0, len(token)+1+len(body))
+	signed = append(signed, token...)
+	signed = append(signed, '-')
+	signed = append(signed, body...)
+	if !webhookauth.MatchDigest(webhookauth.Header(headers, "X-Authenticity-Token"), webhookauth.SHA256(signed)) {
+		return nil, fmt.Errorf("pagbank: %w", domain.ErrWebhookUnauthorized)
+	}
+
 	var charge PagBankCharge
 	if err := json.Unmarshal(body, &charge); err != nil {
 		return nil, fmt.Errorf("pagbank: invalid webhook JSON body: %w", err)
@@ -203,8 +233,20 @@ func (a *Adapter) ParseWebhook(ctx context.Context, creds *domain.ConnectionCred
 	}
 
 	return &domain.WebhookEvent{
-		Type:     "SALE_CREATED",
+		Type:     webhookEventType(charge.Status),
 		RawEvent: string(body),
 		Sale:     sale,
 	}, nil
+}
+
+// webhookEventType maps a PagBank charge status to the plugin's webhook event type.
+func webhookEventType(status string) string {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "CANCELED", "CANCELLED":
+		return domain.WebhookEventSaleCancelled
+	case "CHARGEBACK", "CHARGEBACK_DEBITED":
+		return domain.WebhookEventChargeback
+	default:
+		return domain.WebhookEventSaleCreated
+	}
 }

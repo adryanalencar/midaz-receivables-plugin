@@ -81,54 +81,65 @@ func (h *IngestAcquirerSaleHandler) Execute(ctx context.Context, input IngestAcq
 		sale.Installments[i].NSU = sale.NSU
 	}
 
-	// 2. Persist sale and installments to local database
+	// 2. Persist sale and installments to local database. The upsert returns each installment as
+	//    persisted, so on a reprocessed sale (manual Sync or re-delivered webhook) we know which
+	//    Midaz transactions were already posted and skip them below.
 	if err := h.repo.SaveSaleWithInstallments(ctx, sale); err != nil {
 		return fmt.Errorf("ingest_acquirer_sale: failed saving sale and installments: %w", err)
 	}
 
 	// 3. Post D+0 two-step double-entry in Midaz for each installment:
-	//    Step A: Fund the internal acquirer account from universal external fiat (immediate)
+	//    Step A: Fund the internal acquirer account from @external/BRL (immediate); the origin
+	//            is identified by metadata ("origin", "acquirer"), not by a dedicated external account
 	//    Step B: Allocate from internal acquirer account to receivables account as PENDING (on-hold)
-	universalClearingAlias := acc.ExternalAccountAlias
-	if universalClearingAlias == "" {
-		if h.cfg != nil && h.cfg.MidazClearingAccountAlias != "" {
-			universalClearingAlias = h.cfg.MidazClearingAccountAlias
-		} else {
-			universalClearingAlias = domain.UniversalFiatClearingAccount
-		}
-	}
 	acquirerInternalAlias := domain.AcquirerInternalAccountAlias(sale.Acquirer)
 
 	for i := range sale.Installments {
 		inst := &sale.Installments[i]
+
+		// Already booked: the pending receivable exists in Midaz (and therefore its funding too).
+		// Covers installments already settled/reconciled as well.
+		if hasTxID(inst.MidazReceivableTxID) {
+			continue
+		}
+
 		code := inst.DeterministicReceivableCode()
-		fundingCode := fmt.Sprintf("FUND-%s-%s-%d", sale.Acquirer, sale.NSU, inst.InstallmentNumber)
+		fundingCode := inst.DeterministicFundingCode()
 
-		// Step A: Immediate Funding to Internal Acquirer Account
-		fundTx := &domain.MidazTransactionPayload{
-			ChartOfAccountsGroupName: "ACQUIRER_FUNDING",
-			Description: fmt.Sprintf("Funding %s Acquirer Liquidity for Sale NSU %s (Installment %d/%d)",
-				sale.Acquirer, sale.NSU, inst.InstallmentNumber, sale.InstallmentsCount),
-			Code:                    fundingCode,
-			Amount:                  inst.GrossAmount,
-			SourceAccountAlias:      universalClearingAlias,
-			DestinationAccountAlias: acquirerInternalAlias,
-			Pending:                 false,
-			Metadata: map[string]any{
-				"acquirer":           string(sale.Acquirer),
-				"nsu":                sale.NSU,
-				"installment_number": inst.InstallmentNumber,
-			},
+		// Step A: Immediate Funding to Internal Acquirer Account (skipped if a previous run
+		// already funded it but failed before posting Step B)
+		if !hasTxID(inst.MidazFundingTxID) {
+			fundTx := &domain.MidazTransactionPayload{
+				ChartOfAccountsGroupName: "ACQUIRER_FUNDING",
+				Description: fmt.Sprintf("Funding %s Acquirer Liquidity for Sale NSU %s (Installment %d/%d)",
+					sale.Acquirer, sale.NSU, inst.InstallmentNumber, sale.InstallmentsCount),
+				Code:                    fundingCode,
+				Amount:                  inst.GrossAmount,
+				SourceAccountAlias:      domain.ExternalBRLAccountAlias,
+				DestinationAccountAlias: acquirerInternalAlias,
+				Pending:                 false,
+				Metadata: map[string]any{
+					"origin":             "acquirer",
+					"acquirer":           string(sale.Acquirer),
+					"nsu":                sale.NSU,
+					"installment_number": inst.InstallmentNumber,
+				},
+			}
+
+			fundTxID, err := h.midazClient.PostTransaction(ctx, input.OrganizationID, input.LedgerID, fundTx)
+			if err != nil {
+				return fmt.Errorf("ingest_acquirer_sale: failed posting funding transaction for installment %d: %w", inst.InstallmentNumber, err)
+			}
+			inst.MidazFundingTxID = &fundTxID
+			if err := h.repo.UpdateInstallmentFundingTxID(ctx, inst.ID, fundTxID); err != nil {
+				return fmt.Errorf("ingest_acquirer_sale: funding transaction %s posted but not recorded for installment %d: %w", fundTxID, inst.InstallmentNumber, err)
+			}
 		}
 
-		if _, err := h.midazClient.PostTransaction(ctx, input.OrganizationID, input.LedgerID, fundTx); err != nil {
-			return fmt.Errorf("ingest_acquirer_sale: failed posting funding transaction for installment %d: %w", inst.InstallmentNumber, err)
-		}
-
-		// Step B: Post Pending Transaction from internal acquirer account (puts funds on-hold in @acquirer/<name>)
+		// Step B: Post Pending Transaction from internal acquirer account (puts funds on-hold in @acquirer_<name>)
 		mdrAccountAlias := acc.MDRRevenueAccountAlias
 		if mdrAccountAlias == "" {
-			mdrAccountAlias = acc.AccountAlias + "/mdr_revenue"
+			mdrAccountAlias = domain.MDRAccountAlias(acc.AccountAlias)
 		}
 
 		metadata := map[string]any{
@@ -167,8 +178,14 @@ func (h *IngestAcquirerSaleHandler) Execute(ctx context.Context, input IngestAcq
 		}
 
 		inst.MidazReceivableTxID = &txID
-		_ = h.repo.UpdateInstallmentReceivableTxID(ctx, inst.ID, txID)
+		if err := h.repo.UpdateInstallmentReceivableTxID(ctx, inst.ID, txID); err != nil {
+			return fmt.Errorf("ingest_acquirer_sale: pending transaction %s posted but not recorded for installment %d: %w", txID, inst.InstallmentNumber, err)
+		}
 	}
 
 	return nil
+}
+
+func hasTxID(id *string) bool {
+	return id != nil && strings.TrimSpace(*id) != ""
 }

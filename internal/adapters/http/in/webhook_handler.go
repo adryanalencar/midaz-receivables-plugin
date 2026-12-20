@@ -2,6 +2,7 @@ package in
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/providers"
@@ -18,6 +19,7 @@ type AcquirerWebhookHandler struct {
 	ingestSaleHandler *command.IngestAcquirerSaleHandler
 	providerFactory   *providers.Factory
 	encryptor         crypto.Encryptor
+	reverseHandler    *command.ReverseAcquirerSaleHandler
 }
 
 func NewAcquirerWebhookHandler(
@@ -34,6 +36,12 @@ func NewAcquirerWebhookHandler(
 		providerFactory:   providerFactory,
 		encryptor:         encryptor,
 	}
+}
+
+// WithReverseSaleHandler enables processing of cancellation and chargeback webhooks.
+func (h *AcquirerWebhookHandler) WithReverseSaleHandler(reverseHandler *command.ReverseAcquirerSaleHandler) *AcquirerWebhookHandler {
+	h.reverseHandler = reverseHandler
+	return h
 }
 
 // HandleSumUpWebhook processes incoming SumUp sale events.
@@ -61,9 +69,16 @@ func (h *AcquirerWebhookHandler) handleAcquirerWebhook(c *fiber.Ctx, acquirer do
 			"error": err.Error(),
 		})
 	}
-	if conn == nil {
+	// A connection only accepts webhooks on its own acquirer route, so that one
+	// acquirer's (weaker) auth scheme can never be used to post another's events.
+	if conn == nil || conn.AcquirerType != acquirer {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "connection not found",
+		})
+	}
+	if h.encryptor == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "credentials encryption is not configured",
 		})
 	}
 
@@ -100,13 +115,61 @@ func (h *AcquirerWebhookHandler) handleAcquirerWebhook(c *fiber.Ctx, acquirer do
 
 	// 4. Parse webhook through provider
 	event, err := provider.ParseWebhook(c.Context(), &creds, headers, body)
+	if errors.Is(err, domain.ErrWebhookUnauthorized) {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": "invalid webhook signature",
+		})
+	}
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": fmt.Sprintf("failed parsing webhook: %s", err.Error()),
 		})
 	}
 
-	// 5. If event is a sale, ingest and book agenda in Midaz
+	// 5a. Cancellation / chargeback: undo the receivable booking instead of ingesting a new sale
+	if event != nil && event.Sale != nil &&
+		(event.Type == domain.WebhookEventSaleCancelled || event.Type == domain.WebhookEventChargeback) {
+		if h.reverseHandler == nil {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+				"error": "sale reversal is not available (database not connected)",
+			})
+		}
+
+		kind := domain.ReversalKindCancellation
+		if event.Type == domain.WebhookEventChargeback {
+			kind = domain.ReversalKindChargeback
+		}
+
+		results, err := h.reverseHandler.Execute(c.Context(), command.ReverseAcquirerSaleInput{
+			OrganizationID: h.cfg.MidazOrganizationID,
+			LedgerID:       h.cfg.MidazLedgerID,
+			ConnectionID:   conn.ID,
+			NSU:            event.Sale.NSU,
+			Kind:           kind,
+			Reason:         fmt.Sprintf("%s webhook (%s)", acquirer, event.Type),
+		})
+		if errors.Is(err, command.ErrReverseSaleNotFound) {
+			// Cancelled before we ever booked it: nothing to undo, and it must not be ingested as a sale.
+			return c.Status(fiber.StatusOK).JSON(fiber.Map{
+				"status": "ignored",
+				"event":  event.Type,
+				"reason": "sale not booked",
+			})
+		}
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": fmt.Sprintf("failed reversing sale: %s", err.Error()),
+			})
+		}
+
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{
+			"status":       "processed",
+			"event":        event.Type,
+			"installments": results,
+		})
+	}
+
+	// 5b. If event is a sale, ingest and book agenda in Midaz
 	if event != nil && event.Sale != nil {
 		event.Sale.ConnectionID = conn.ID
 		event.Sale.ReceivablesAccountID = conn.ReceivablesAccountID
