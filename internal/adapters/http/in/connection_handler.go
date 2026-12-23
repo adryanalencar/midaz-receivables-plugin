@@ -121,6 +121,35 @@ func (h *ConnectionHandler) ReplaceSecret(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+// ReplaceAgreedRates stores the table of rates the merchant agreed with the acquirer, replacing the old one.
+func (h *ConnectionHandler) ReplaceAgreedRates(c *fiber.Ctx) error {
+	if h.repo == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "database repository is not available"})
+	}
+
+	var input struct {
+		Rates *[]domain.AgreedRate `json:"rates"`
+	}
+	if err := c.BodyParser(&input); err != nil {
+		return badRequest(c, "invalid request body JSON")
+	}
+	if input.Rates == nil { // a missing field must not erase the table
+		return badRequest(c, "rates is required")
+	}
+	if err := domain.ValidateAgreedRates(*input.Rates); err != nil {
+		return badRequest(c, err.Error())
+	}
+
+	err := h.repo.ReplaceAgreedRates(c.Context(), c.Params("id"), *input.Rates)
+	switch {
+	case errors.Is(err, domain.ErrConnectionNotFound):
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+	case err != nil:
+		return queryError(c, err)
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 // WithSecretReplacement wires the credentials change. Without it, the endpoint answers 503.
 func (h *ConnectionHandler) WithSecretReplacement(handler *command.ReplaceConnectionSecretHandler) *ConnectionHandler {
 	h.replaceSecretHandler = handler

@@ -14,6 +14,8 @@ type ConnectionOverview struct {
 	AcquirerConnection
 	Receivable  ReceivableSummary `json:"receivable"`
 	RecentSales SalesSummary      `json:"recentSales"`
+	Fees        []SalesFee        `json:"fees"`
+	AgreedRates []AgreedRate      `json:"agreedRates"`
 }
 
 // ReceivableSummary covers the installments not settled yet, in net amounts.
@@ -29,4 +31,15 @@ type SalesSummary struct {
 	Count       int             `json:"count"`
 	GrossAmount decimal.Decimal `json:"grossAmount"`
 	FeeAmount   decimal.Decimal `json:"feeAmount"`
+}
+
+// SalesFee is what the acquirer charged on one kind of sale, over the same sales as SalesSummary.
+// FeeAmount / GrossAmount is the rate really charged, to be compared with AgreedRate.
+type SalesFee struct {
+	CardBrand         string          `json:"cardBrand,omitempty"` // as the acquirer writes it
+	PaymentMethod     string          `json:"paymentMethod"`
+	InstallmentsCount int             `json:"installmentsCount"`
+	Count             int             `json:"count"`
+	GrossAmount       decimal.Decimal `json:"grossAmount"`
+	FeeAmount         decimal.Decimal `json:"feeAmount"`
 }
