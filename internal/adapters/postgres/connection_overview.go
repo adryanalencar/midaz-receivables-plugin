@@ -19,7 +19,7 @@ func (r *Repository) ListConnectionOverviews(ctx context.Context, companyID stri
 		       c.auto_sync_enabled, c.sync_interval_minutes, c.last_sync_at, COALESCE(c.last_sync_status, ''),
 		       c.last_sync_error, c.created_at, c.updated_at,
 		       open.amount, open.overdue, upcoming.day, upcoming.amount,
-		       recent.count, recent.gross, recent.fee, recent.fees
+		       recent.count, recent.gross, recent.fee, recent.fees, c.agreed_rates
 		FROM acquirer_connections c
 		JOIN receivables_accounts a ON a.id = c.receivables_account_id
 		CROSS JOIN today
@@ -67,18 +67,21 @@ func (r *Repository) ListConnectionOverviews(ctx context.Context, companyID stri
 	for rows.Next() {
 		var o domain.ConnectionOverview
 		var nextAmount decimal.NullDecimal
-		var fees []byte
+		var fees, agreed []byte
 		if err := rows.Scan(
 			&o.ID, &o.ReceivablesAccountID, &o.AcquirerType, &o.DisplayName, &o.Status,
 			&o.AutoSyncEnabled, &o.SyncIntervalMinutes, &o.LastSyncAt, &o.LastSyncStatus,
 			&o.LastSyncError, &o.CreatedAt, &o.UpdatedAt,
 			&o.Receivable.Amount, &o.Receivable.OverdueAmount, &o.Receivable.NextDate, &nextAmount,
-			&o.RecentSales.Count, &o.RecentSales.GrossAmount, &o.RecentSales.FeeAmount, &fees,
+			&o.RecentSales.Count, &o.RecentSales.GrossAmount, &o.RecentSales.FeeAmount, &fees, &agreed,
 		); err != nil {
 			return nil, fmt.Errorf("repository: failed to scan connection overview: %w", err)
 		}
 		if err := json.Unmarshal(fees, &o.Fees); err != nil {
 			return nil, fmt.Errorf("repository: failed to read connection fees: %w", err)
+		}
+		if err := json.Unmarshal(agreed, &o.AgreedRates); err != nil {
+			return nil, fmt.Errorf("repository: failed to read agreed rates: %w", err)
 		}
 		if nextAmount.Valid {
 			o.Receivable.NextAmount = &nextAmount.Decimal
@@ -87,4 +90,27 @@ func (r *Repository) ListConnectionOverviews(ctx context.Context, companyID stri
 	}
 
 	return items, rows.Err()
+}
+
+// ReplaceAgreedRates stores the whole table of rates agreed with the acquirer.
+func (r *Repository) ReplaceAgreedRates(ctx context.Context, id string, rates []domain.AgreedRate) error {
+	if rates == nil {
+		rates = []domain.AgreedRate{} // null would break the reading
+	}
+	table, err := json.Marshal(rates)
+	if err != nil {
+		return fmt.Errorf("repository: failed to serialize agreed rates: %w", err)
+	}
+	res, err := r.db.ExecContext(ctx, `UPDATE acquirer_connections SET agreed_rates = $2, updated_at = NOW() WHERE id = $1`, id, string(table))
+	if err != nil {
+		return fmt.Errorf("repository: failed to update agreed rates: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("repository: failed to update agreed rates: %w", err)
+	}
+	if rows == 0 {
+		return ErrConnectionNotFound
+	}
+	return nil
 }

@@ -81,6 +81,9 @@ func (m *MockRepository) UpdateConnectionCredentials(ctx context.Context, id, cr
 	return args.Error(0)
 }
 
+func (m *MockRepository) ReplaceAgreedRates(ctx context.Context, id string, rates []domain.AgreedRate) error {
+	return m.Called(ctx, id, rates).Error(0)
+}
 func (m *MockRepository) SaveSaleWithInstallments(ctx context.Context, sale *domain.Sale) error {
 	args := m.Called(ctx, sale)
 	return args.Error(0)

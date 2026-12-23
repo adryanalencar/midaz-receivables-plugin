@@ -397,10 +397,10 @@ func TestListConnectionOverviews_Fees(t *testing.T) {
 		sqlmock.NewRows([]string{
 			"id", "receivables_account_id", "acquirer_type", "display_name", "status", "auto_sync_enabled", "sync_interval_minutes",
 			"last_sync_at", "last_sync_status", "last_sync_error", "created_at", "updated_at", "amount", "overdue", "day", "next_amount",
-			"count", "gross", "fee", "fees",
+			"count", "gross", "fee", "fees", "agreed_rates",
 		}).
-			AddRow("c1", "a1", "SUMUP", "SumUp", "ACTIVE", true, 60, nil, "", nil, now, now, "0", "0", nil, nil, 2, "150", "4.5", []byte(fees)).
-			AddRow("c2", "a1", "PAGBANK", "PagBank", "ACTIVE", true, 60, nil, "", nil, now, now, "0", "0", nil, nil, 0, "0", "0", []byte("[]")))
+			AddRow("c1", "a1", "SUMUP", "SumUp", "ACTIVE", true, 60, nil, "", nil, now, now, "0", "0", nil, nil, 2, "150", "4.5", []byte(fees), []byte(`[{"cardBrand":"visa","paymentMethod":"CREDIT_CARD","installmentsFrom":2,"installmentsTo":6,"rate":"4.59"}]`)).
+			AddRow("c2", "a1", "PAGBANK", "PagBank", "ACTIVE", true, 60, nil, "", nil, now, now, "0", "0", nil, nil, 0, "0", "0", []byte("[]"), []byte("[]")))
 
 	items, err := NewRepository(db).ListConnectionOverviews(context.Background(), "")
 	require.NoError(t, err)
@@ -411,6 +411,9 @@ func TestListConnectionOverviews_Fees(t *testing.T) {
 	assert.Equal(t, 3, fee.InstallmentsCount)
 	assert.True(t, fee.GrossAmount.Equal(decimal.NewFromInt(150)))
 	assert.True(t, fee.FeeAmount.Equal(decimal.RequireFromString("4.5")))
+	require.Len(t, items[0].AgreedRates, 1)
+	assert.Equal(t, "4.59", items[0].AgreedRates[0].Rate.String())
+	assert.NotNil(t, items[1].AgreedRates)
 	assert.NotNil(t, items[1].Fees, "no sales is an empty list, not null")
 	assert.Empty(t, items[1].Fees)
 }

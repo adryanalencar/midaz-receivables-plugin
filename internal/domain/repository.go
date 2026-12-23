@@ -38,6 +38,8 @@ type IReceivablesRepository interface {
 	UpdateConnectionStatus(ctx context.Context, id string, status ConnectionStatus) error
 	// UpdateConnectionCredentials replaces the encrypted credentials and makes the connection ACTIVE.
 	UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string) error
+	// ReplaceAgreedRates stores the whole table of rates agreed with the acquirer.
+	ReplaceAgreedRates(ctx context.Context, id string, rates []AgreedRate) error
 
 	// Sales & Installments operations
 	SaveSaleWithInstallments(ctx context.Context, sale *Sale) error

@@ -74,6 +74,7 @@ func NewRouter(
 	connections.Use("/:id", ownConnection(connectionHandler.repo))
 	connections.Get("/", connectionHandler.ListOverviews)
 	connections.Put("/:id/secret", connectionHandler.ReplaceSecret)
+	connections.Put("/:id/rates", connectionHandler.ReplaceAgreedRates)
 	connections.Post("/:id/sync", connectionHandler.SyncConnection)
 	connections.Post("/:id/edi", connectionHandler.ImportAditumEdi)
 
