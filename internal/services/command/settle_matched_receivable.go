@@ -44,6 +44,18 @@ type SettleMatchedReceivableInput struct {
 // Callers can use errors.Is to tell it apart from a settlement that was not posted at all.
 var ErrSettlementFollowUpFailed = errors.New("settle_matched_receivable: settlement posted to Midaz but follow-up steps failed")
 
+// ErrSettlementConflict signals that nothing was posted because the request no longer fits the
+// installments' state: one of them was cancelled, charged back or settled by another decision, does
+// not exist, or the amounts do not add up. Retrying the same request cannot succeed; the reconciler
+// must decide again.
+var ErrSettlementConflict = errors.New("settle_matched_receivable: settlement conflicts with the current receivables")
+
+// SettlementResult describes a settlement that exists in Midaz.
+type SettlementResult struct {
+	MidazTransactionID string `json:"midazTransactionId,omitempty"`
+	AlreadySettled     bool   `json:"alreadySettled"` // posted by an earlier call with the same reconciliationId
+}
+
 type IOpenFinanceNotifier interface {
 	MarkTransactionProcessed(ctx context.Context, bankTxID, midazTxCode string) error
 }
@@ -69,9 +81,20 @@ func (h *SettleMatchedReceivableHandler) WithOpenFinanceNotifier(notifier IOpenF
 	return h
 }
 
+// Execute settles the deposit, discarding the resulting Midaz transaction. See Settle.
 func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input SettleMatchedReceivableInput) error {
+	_, err := h.Settle(ctx, input)
+	return err
+}
+
+// Settle posts a bank deposit in Midaz with the matched receivables as its source.
+//
+// It is safe to repeat with the same input: every item is validated before anything is posted, and
+// when a previous call already posted the settlement (some items carry this reconciliationId) only
+// the missing follow-up steps run. It never posts the remaining items as a second settlement.
+func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input SettleMatchedReceivableInput) (*SettlementResult, error) {
 	if len(input.Items) == 0 {
-		return fmt.Errorf("settle_matched_receivable: no matched items provided")
+		return nil, fmt.Errorf("settle_matched_receivable: no matched items provided")
 	}
 
 	settlementDate := input.SettlementDate
@@ -79,51 +102,56 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 		settlementDate = time.Now().UTC()
 	}
 
-	// 1. Resolve and Commit each pending receivable transaction in Midaz
+	// 1. Resolve and validate every item before touching Midaz
 	var sourceLegs []domain.TransactionSourceLeg
 	var resolvedInstallments []*domain.Installment
 	var parentAccount *domain.ReceivablesAccount
+	postedTxID := ""
+	alreadyReconciled := 0
 
 	for _, item := range input.Items {
 		acquirer, nsu, installmentNum, err := domain.ParseDeterministicReceivableCode(item.ReceivableCode)
 		if err != nil {
-			return fmt.Errorf("settle_matched_receivable: failed parsing receivable code %s: %w", item.ReceivableCode, err)
+			return nil, fmt.Errorf("%w: failed parsing receivable code %s: %w", ErrSettlementConflict, item.ReceivableCode, err)
 		}
 
 		inst, err := h.repo.FindInstallmentByReceivableCode(ctx, acquirer, nsu, installmentNum)
 		if err != nil {
-			return fmt.Errorf("settle_matched_receivable: database query failed: %w", err)
+			return nil, fmt.Errorf("settle_matched_receivable: database query failed: %w", err)
 		}
 		if inst == nil {
-			return fmt.Errorf("settle_matched_receivable: installment not found for code %s", item.ReceivableCode)
+			return nil, fmt.Errorf("%w: installment not found for code %s", ErrSettlementConflict, item.ReceivableCode)
 		}
 
-		// Idempotency: skip already reconciled installments
 		if inst.Status == domain.InstallmentStatusReconciled {
+			settledBy := ""
+			if inst.ReconciliationID != nil {
+				settledBy = *inst.ReconciliationID
+			}
+			if settledBy != input.ReconciliationID {
+				return nil, fmt.Errorf("%w: installment %s was already settled by reconciliation %q", ErrSettlementConflict, item.ReceivableCode, settledBy)
+			}
+			if inst.MidazSettlementTxID != nil {
+				postedTxID = *inst.MidazSettlementTxID
+			}
+			alreadyReconciled++
 			continue
 		}
 
 		// A cancelled / charged-back installment no longer has a pending booking to commit, so it cannot be
 		// the source of a deposit. Fail loudly so the match is reviewed instead of posting a wrong entry.
 		if inst.Status == domain.InstallmentStatusCancelled || inst.Status == domain.InstallmentStatusChargeback {
-			return fmt.Errorf("settle_matched_receivable: installment %s is %s and cannot be settled", item.ReceivableCode, inst.Status)
+			return nil, fmt.Errorf("%w: installment %s is %s and cannot be settled", ErrSettlementConflict, item.ReceivableCode, inst.Status)
 		}
 
 		acc, err := h.repo.FindReceivablesAccountByID(ctx, inst.ReceivablesAccountID)
 		if err != nil {
-			return fmt.Errorf("settle_matched_receivable: account lookup failed: %w", err)
+			return nil, fmt.Errorf("settle_matched_receivable: account lookup failed: %w", err)
 		}
 		if acc == nil {
-			return fmt.Errorf("settle_matched_receivable: parent receivables account %s not found", inst.ReceivablesAccountID)
+			return nil, fmt.Errorf("settle_matched_receivable: parent receivables account %s not found", inst.ReceivablesAccountID)
 		}
 		parentAccount = acc
-
-		// COMMIT the pending transaction in Midaz (releases on-hold in @acquirer_<name> and credits @receivables)
-		if inst.MidazReceivableTxID != nil && *inst.MidazReceivableTxID != "" {
-			if err := h.midazClient.CommitTransaction(ctx, input.OrganizationID, input.LedgerID, *inst.MidazReceivableTxID); err != nil {
-				return fmt.Errorf("settle_matched_receivable: failed committing pending receivable %s: %w", item.ReceivableCode, err)
-			}
-		}
 
 		itemAmount := item.Amount
 		if itemAmount.IsZero() {
@@ -146,9 +174,9 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 		resolvedInstallments = append(resolvedInstallments, inst)
 	}
 
-	// If all items were already reconciled, exit cleanly
-	if len(sourceLegs) == 0 {
-		return nil
+	// The settlement is already in Midaz: finish whatever a previous call left undone.
+	if alreadyReconciled > 0 {
+		return h.finishSettlement(ctx, input, &SettlementResult{MidazTransactionID: postedTxID, AlreadySettled: true}, resolvedInstallments, settlementDate)
 	}
 
 	totalSourcesAmount := decimal.Zero
@@ -161,7 +189,7 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 		targetOpenFinanceAccount = parentAccount.CheckingAccountAlias
 	}
 	if targetOpenFinanceAccount == "" {
-		return fmt.Errorf("settle_matched_receivable: targetOpenFinanceAccount is required and no default checking account alias is set")
+		return nil, fmt.Errorf("settle_matched_receivable: targetOpenFinanceAccount is required and no default checking account alias is set")
 	}
 
 	feeAccountAlias := ""
@@ -192,7 +220,22 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 		}
 	}
 
-	// 2. Post atomic N:M transfer: N sources (@XPTO_receivables) -> Bank Account + Fee Subaccounts
+	if !input.TotalDepositAmount.IsZero() && !totalSourcesAmount.Sub(totalDeductions).Equal(input.TotalDepositAmount) {
+		return nil, fmt.Errorf("%w: receivables %s minus deductions %s do not equal the deposit %s", ErrSettlementConflict,
+			totalSourcesAmount.StringFixed(2), totalDeductions.StringFixed(2), input.TotalDepositAmount.StringFixed(2))
+	}
+
+	// 2. COMMIT the pending transactions in Midaz (releases on-hold in @acquirer_<name> and credits @receivables)
+	for _, inst := range resolvedInstallments {
+		if inst.MidazReceivableTxID == nil || *inst.MidazReceivableTxID == "" {
+			continue
+		}
+		if err := h.midazClient.CommitTransaction(ctx, input.OrganizationID, input.LedgerID, *inst.MidazReceivableTxID); err != nil {
+			return nil, fmt.Errorf("settle_matched_receivable: failed committing pending receivable %s: %w", inst.DeterministicReceivableCode(), err)
+		}
+	}
+
+	// 3. Post atomic N:M transfer: N sources (@XPTO_receivables) -> Bank Account + Fee Subaccounts
 	settlePayload := &domain.MultiSourceTransactionPayload{
 		ChartOfAccountsGroupName: "OPEN_FINANCE_SYNC",
 		Description: fmt.Sprintf("Open Finance Deposit %s (Conciliated with %d Receivables)",
@@ -215,19 +258,27 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 
 	settleTxID, err := h.midazClient.PostMultiSourceTransaction(ctx, input.OrganizationID, input.LedgerID, settlePayload)
 	if err != nil {
-		return fmt.Errorf("settle_matched_receivable: failed posting multi-source settlement to Midaz: %w", err)
+		return nil, fmt.Errorf("settle_matched_receivable: failed posting multi-source settlement to Midaz: %w", err)
 	}
 
-	// 3. Mark each installment as RECONCILED in repository.
+	return h.finishSettlement(ctx, input, &SettlementResult{MidazTransactionID: settleTxID}, resolvedInstallments, settlementDate)
+}
+
+// finishSettlement runs the steps that follow the Midaz posting: marking installments as reconciled
+// and telling Open Finance that the deposit is already in the ledger.
+func (h *SettleMatchedReceivableHandler) finishSettlement(ctx context.Context, input SettleMatchedReceivableInput, result *SettlementResult, installments []*domain.Installment, settlementDate time.Time) (*SettlementResult, error) {
+	settleTxID := result.MidazTransactionID
+
+	// 4. Mark each installment as RECONCILED in repository.
 	// The settlement is already posted, so every installment is attempted and failures are collected.
 	var followUpErrs []error
-	for _, inst := range resolvedInstallments {
+	for _, inst := range installments {
 		if err := h.repo.MarkInstallmentReconciled(ctx, inst.ID, settleTxID, input.ReconciliationID, settlementDate); err != nil {
 			followUpErrs = append(followUpErrs, fmt.Errorf("mark installment %s as reconciled (settlement tx %s): %w", inst.ID, settleTxID, err))
 		}
 	}
 
-	// 4. Inter-plugin notification: notify Open Finance that this bank deposit was settled via reconciliation
+	// 5. Inter-plugin notification: notify Open Finance that this bank deposit was settled via reconciliation
 	if h.openFinanceNotifier != nil && input.BankTransactionID != "" {
 		if err := h.openFinanceNotifier.MarkTransactionProcessed(ctx, input.BankTransactionID, settleTxID); err != nil {
 			followUpErrs = append(followUpErrs, fmt.Errorf("notify open finance that bank transaction %s was processed (settlement tx %s): %w", input.BankTransactionID, settleTxID, err))
@@ -235,8 +286,8 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 	}
 
 	if len(followUpErrs) > 0 {
-		return errors.Join(append([]error{ErrSettlementFollowUpFailed}, followUpErrs...)...)
+		return result, errors.Join(append([]error{ErrSettlementFollowUpFailed}, followUpErrs...)...)
 	}
 
-	return nil
+	return result, nil
 }

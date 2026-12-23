@@ -1,0 +1,91 @@
+package command
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
+	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+)
+
+func settleInput(codes ...string) SettleMatchedReceivableInput {
+	in := SettleMatchedReceivableInput{
+		OrganizationID: "org", LedgerID: "led", ReconciliationID: "group-1",
+		BankTransactionID: "BANK-1", TargetOpenFinanceAccount: "@bank",
+	}
+	for _, c := range codes {
+		in.Items = append(in.Items, MatchedReceivableItem{ReceivableCode: c})
+	}
+	return in
+}
+
+func installment(nsu string, status domain.InstallmentStatus, reconciliationID, settlementTx string) *domain.Installment {
+	i := &domain.Installment{ID: "inst_" + nsu, ReceivablesAccountID: "acc", Acquirer: domain.AcquirerSumUp, NSU: nsu,
+		InstallmentNumber: 1, NetAmount: decimal.NewFromInt(50), Status: status, MidazReceivableTxID: strPtr("rec_" + nsu)}
+	if reconciliationID != "" {
+		i.ReconciliationID, i.MidazSettlementTxID = &reconciliationID, &settlementTx
+	}
+	return i
+}
+
+// A previous call posted the settlement but only marked one of the installments. Repeating it must
+// finish the bookkeeping, not post the remaining installment as a second deposit.
+func TestSettle_ResumesPartialFollowUpWithoutPostingAgain(t *testing.T) {
+	repo, midaz, notifier := new(MockRepository), new(MockMidazClient), new(MockOpenFinanceNotifier)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "A", 1).
+		Return(installment("A", domain.InstallmentStatusReconciled, "group-1", "MIDAZ-1"), nil)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "B", 1).
+		Return(installment("B", domain.InstallmentStatusPendingSettlement, "", ""), nil)
+	repo.On("FindReceivablesAccountByID", mock.Anything, "acc").Return(&domain.ReceivablesAccount{ID: "acc", AccountAlias: "@rec"}, nil)
+	repo.On("MarkInstallmentReconciled", mock.Anything, "inst_B", "MIDAZ-1", "group-1", mock.Anything).Return(nil).Once()
+	notifier.On("MarkTransactionProcessed", mock.Anything, "BANK-1", "MIDAZ-1").Return(nil).Once()
+
+	res, err := NewSettleMatchedReceivableHandler(repo, midaz).WithOpenFinanceNotifier(notifier).
+		Settle(context.Background(), settleInput("REC-SUMUP-A-1", "REC-SUMUP-B-1"))
+
+	require.NoError(t, err)
+	require.True(t, res.AlreadySettled)
+	require.Equal(t, "MIDAZ-1", res.MidazTransactionID)
+	repo.AssertExpectations(t)
+	notifier.AssertExpectations(t)
+	midaz.AssertNotCalled(t, "PostMultiSourceTransaction", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+}
+
+// The whole request is validated before Midaz is touched, so a bad second item leaves nothing committed.
+func TestSettle_ConflictsCommitNothing(t *testing.T) {
+	for name, second := range map[string]*domain.Installment{
+		"settled by another reconciliation": installment("B", domain.InstallmentStatusReconciled, "group-0", "MIDAZ-0"),
+		"charged back":                      installment("B", domain.InstallmentStatusChargeback, "", ""),
+		"not found":                         nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, midaz := new(MockRepository), new(MockMidazClient)
+			repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "A", 1).
+				Return(installment("A", domain.InstallmentStatusPendingSettlement, "", ""), nil)
+			repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "B", 1).Return(second, nil)
+			repo.On("FindReceivablesAccountByID", mock.Anything, "acc").Return(&domain.ReceivablesAccount{ID: "acc", AccountAlias: "@rec"}, nil)
+
+			_, err := NewSettleMatchedReceivableHandler(repo, midaz).Settle(context.Background(), settleInput("REC-SUMUP-A-1", "REC-SUMUP-B-1"))
+
+			require.True(t, errors.Is(err, ErrSettlementConflict), "%v", err)
+			midaz.AssertNotCalled(t, "CommitTransaction", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		})
+	}
+}
+
+func TestSettle_RejectsAmountsThatDoNotAddUp(t *testing.T) {
+	repo, midaz := new(MockRepository), new(MockMidazClient)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "A", 1).
+		Return(installment("A", domain.InstallmentStatusPendingSettlement, "", ""), nil)
+	repo.On("FindReceivablesAccountByID", mock.Anything, "acc").Return(&domain.ReceivablesAccount{ID: "acc", AccountAlias: "@rec"}, nil)
+	in := settleInput("REC-SUMUP-A-1")
+	in.TotalDepositAmount = decimal.NewFromInt(49)
+
+	_, err := NewSettleMatchedReceivableHandler(repo, midaz).Settle(context.Background(), in)
+
+	require.True(t, errors.Is(err, ErrSettlementConflict))
+	midaz.AssertNotCalled(t, "CommitTransaction", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+}
