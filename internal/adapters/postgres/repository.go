@@ -14,8 +14,8 @@ import (
 )
 
 var (
-	ErrAccountNotFound     = errors.New("repository: receivables account not found")
-	ErrConnectionNotFound  = errors.New("repository: acquirer connection not found")
+	ErrAccountNotFound     = domain.ErrAccountNotFound
+	ErrConnectionNotFound  = domain.ErrConnectionNotFound
 	ErrSaleNotFound        = errors.New("repository: acquirer sale not found")
 	ErrInstallmentNotFound = domain.ErrInstallmentNotFound
 )
@@ -52,14 +52,15 @@ func (r *Repository) CreateReceivablesAccount(ctx context.Context, account *doma
 		INSERT INTO receivables_accounts (
 			id, organization_id, ledger_id, midaz_account_id, parent_account_id,
 			mother_account_alias, account_alias, mdr_revenue_account_alias, fee_account_alias, checking_account_alias,
-			name, status, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			name, status, created_at, updated_at, company_id
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 	`
 
 	_, err := r.db.ExecContext(ctx, query,
 		account.ID, account.OrganizationID, account.LedgerID, account.MidazAccountID, account.ParentAccountID,
 		motherAliasVal, account.AccountAlias, mdrAliasVal, feeAliasVal, account.CheckingAccountAlias,
 		account.Name, account.Status, account.CreatedAt, account.UpdatedAt,
+		sql.NullString{String: account.CompanyID, Valid: account.CompanyID != ""},
 	)
 	if err != nil {
 		return fmt.Errorf("repository: failed to insert receivables account: %w", err)
@@ -68,99 +69,69 @@ func (r *Repository) CreateReceivablesAccount(ctx context.Context, account *doma
 	return nil
 }
 
-// FindReceivablesAccountByID retrieves an account by primary key UUID.
-func (r *Repository) FindReceivablesAccountByID(ctx context.Context, id string) (*domain.ReceivablesAccount, error) {
-	query := `
-		SELECT id, organization_id, ledger_id, midaz_account_id, parent_account_id,
+const receivablesAccountColumns = `id, organization_id, ledger_id, midaz_account_id, parent_account_id,
 		       mother_account_alias, account_alias, mdr_revenue_account_alias, fee_account_alias, checking_account_alias,
-		       name, status, created_at, updated_at
-		FROM receivables_accounts
-		WHERE id = $1
-	`
+		       name, status, created_at, updated_at, company_id`
 
+// scanReceivablesAccount reads receivablesAccountColumns from a *sql.Row or *sql.Rows.
+func scanReceivablesAccount(row interface{ Scan(dest ...any) error }) (*domain.ReceivablesAccount, error) {
 	var acc domain.ReceivablesAccount
-	var parentID, motherAlias, mdrAlias, feeAlias sql.NullString
+	var parentID, motherAlias, mdrAlias, feeAlias, companyID sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	if err := row.Scan(
 		&acc.ID, &acc.OrganizationID, &acc.LedgerID, &acc.MidazAccountID, &parentID,
 		&motherAlias, &acc.AccountAlias, &mdrAlias, &feeAlias, &acc.CheckingAccountAlias,
-		&acc.Name, &acc.Status, &acc.CreatedAt, &acc.UpdatedAt,
-	)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrAccountNotFound
-		}
-		return nil, fmt.Errorf("repository: failed to query receivables account by id: %w", err)
+		&acc.Name, &acc.Status, &acc.CreatedAt, &acc.UpdatedAt, &companyID,
+	); err != nil {
+		return nil, err
 	}
 
 	if parentID.Valid {
 		acc.ParentAccountID = &parentID.String
 	}
-	if motherAlias.Valid {
-		acc.MotherAccountAlias = motherAlias.String
-	}
-	if mdrAlias.Valid {
-		acc.MDRRevenueAccountAlias = mdrAlias.String
-	}
-	if feeAlias.Valid {
-		acc.FeeAccountAlias = feeAlias.String
-	}
+	acc.MotherAccountAlias = motherAlias.String
+	acc.MDRRevenueAccountAlias = mdrAlias.String
+	acc.FeeAccountAlias = feeAlias.String
+	acc.CompanyID = companyID.String
 
 	return &acc, nil
+}
+
+// FindReceivablesAccountByID retrieves an account by primary key UUID.
+func (r *Repository) FindReceivablesAccountByID(ctx context.Context, id string) (*domain.ReceivablesAccount, error) {
+	return r.findReceivablesAccount(ctx, "id", id)
 }
 
 // FindReceivablesAccountByAlias retrieves an account by its unique Midaz alias.
 func (r *Repository) FindReceivablesAccountByAlias(ctx context.Context, alias string) (*domain.ReceivablesAccount, error) {
-	query := `
-		SELECT id, organization_id, ledger_id, midaz_account_id, parent_account_id,
-		       mother_account_alias, account_alias, mdr_revenue_account_alias, fee_account_alias, checking_account_alias,
-		       name, status, created_at, updated_at
-		FROM receivables_accounts
-		WHERE account_alias = $1
-	`
-
-	var acc domain.ReceivablesAccount
-	var parentID, motherAlias, mdrAlias, feeAlias sql.NullString
-
-	err := r.db.QueryRowContext(ctx, query, alias).Scan(
-		&acc.ID, &acc.OrganizationID, &acc.LedgerID, &acc.MidazAccountID, &parentID,
-		&motherAlias, &acc.AccountAlias, &mdrAlias, &feeAlias, &acc.CheckingAccountAlias,
-		&acc.Name, &acc.Status, &acc.CreatedAt, &acc.UpdatedAt,
-	)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrAccountNotFound
-		}
-		return nil, fmt.Errorf("repository: failed to query receivables account by alias: %w", err)
-	}
-
-	if parentID.Valid {
-		acc.ParentAccountID = &parentID.String
-	}
-	if motherAlias.Valid {
-		acc.MotherAccountAlias = motherAlias.String
-	}
-	if mdrAlias.Valid {
-		acc.MDRRevenueAccountAlias = mdrAlias.String
-	}
-	if feeAlias.Valid {
-		acc.FeeAccountAlias = feeAlias.String
-	}
-
-	return &acc, nil
+	return r.findReceivablesAccount(ctx, "account_alias", alias)
 }
 
-// ListReceivablesAccounts retrieves all accounts.
-func (r *Repository) ListReceivablesAccounts(ctx context.Context) ([]domain.ReceivablesAccount, error) {
-	query := `
-		SELECT id, organization_id, ledger_id, midaz_account_id, parent_account_id,
-		       mother_account_alias, account_alias, mdr_revenue_account_alias, fee_account_alias, checking_account_alias,
-		       name, status, created_at, updated_at
-		FROM receivables_accounts
-		ORDER BY created_at DESC
-	`
+func (r *Repository) findReceivablesAccount(ctx context.Context, column, value string) (*domain.ReceivablesAccount, error) {
+	query := `SELECT ` + receivablesAccountColumns + ` FROM receivables_accounts WHERE ` + column + ` = $1`
 
-	rows, err := r.db.QueryContext(ctx, query)
+	acc, err := scanReceivablesAccount(r.db.QueryRowContext(ctx, query, value))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrAccountNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("repository: failed to query receivables account by %s: %w", column, err)
+	}
+
+	return acc, nil
+}
+
+// ListReceivablesAccounts lists the accounts of a company, or every account when companyID is empty.
+func (r *Repository) ListReceivablesAccounts(ctx context.Context, companyID string) ([]domain.ReceivablesAccount, error) {
+	query := `SELECT ` + receivablesAccountColumns + ` FROM receivables_accounts`
+	var args []any
+	if companyID != "" {
+		query += ` WHERE company_id = $1`
+		args = append(args, companyID)
+	}
+	query += ` ORDER BY created_at DESC`
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("repository: failed to list receivables accounts: %w", err)
 	}
@@ -168,31 +139,11 @@ func (r *Repository) ListReceivablesAccounts(ctx context.Context) ([]domain.Rece
 
 	var accounts []domain.ReceivablesAccount
 	for rows.Next() {
-		var acc domain.ReceivablesAccount
-		var parentID, motherAlias, mdrAlias, feeAlias sql.NullString
-
-		if err := rows.Scan(
-			&acc.ID, &acc.OrganizationID, &acc.LedgerID, &acc.MidazAccountID, &parentID,
-			&motherAlias, &acc.AccountAlias, &mdrAlias, &feeAlias, &acc.CheckingAccountAlias,
-			&acc.Name, &acc.Status, &acc.CreatedAt, &acc.UpdatedAt,
-		); err != nil {
+		acc, err := scanReceivablesAccount(rows)
+		if err != nil {
 			return nil, fmt.Errorf("repository: failed to scan account row: %w", err)
 		}
-
-		if parentID.Valid {
-			acc.ParentAccountID = &parentID.String
-		}
-		if motherAlias.Valid {
-			acc.MotherAccountAlias = motherAlias.String
-		}
-		if mdrAlias.Valid {
-			acc.MDRRevenueAccountAlias = mdrAlias.String
-		}
-		if feeAlias.Valid {
-			acc.FeeAccountAlias = feeAlias.String
-		}
-
-		accounts = append(accounts, acc)
+		accounts = append(accounts, *acc)
 	}
 
 	return accounts, rows.Err()
@@ -558,7 +509,8 @@ func (r *Repository) FindSaleByNSU(ctx context.Context, connectionID, nsu string
 }
 
 // FindInstallmentByReceivableCode queries an installment by acquirer, NSU, and installment index.
-func (r *Repository) FindInstallmentByReceivableCode(ctx context.Context, acquirer domain.AcquirerType, nsu string, installmentNumber int) (*domain.Installment, error) {
+// Without connectionID, ErrInstallmentAmbiguous is returned when several connections have it.
+func (r *Repository) FindInstallmentByReceivableCode(ctx context.Context, connectionID string, acquirer domain.AcquirerType, nsu string, installmentNumber int) (*domain.Installment, error) {
 	query := `
 		SELECT id, sale_id, connection_id, receivables_account_id,
 		       acquirer, nsu, installment_number,
@@ -568,14 +520,27 @@ func (r *Repository) FindInstallmentByReceivableCode(ctx context.Context, acquir
 		       reconciliation_id,
 		       created_at, updated_at
 		FROM receivables_installments
-		WHERE acquirer = $1 AND nsu = $2 AND installment_number = $3
+		WHERE acquirer = $1 AND nsu = $2 AND installment_number = $3 AND ($4 = '' OR connection_id = NULLIF($4, '')::uuid)
+		LIMIT 2
 	`
 
 	var inst domain.Installment
 	var actualSettlementDate sql.NullTime
 	var midazRecTxID, midazSettleTxID, reconciliationID sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, acquirer, nsu, installmentNumber).Scan(
+	rows, err := r.db.QueryContext(ctx, query, acquirer, nsu, installmentNumber, connectionID)
+	if err != nil {
+		return nil, fmt.Errorf("repository: failed to query installment by code: %w", err)
+	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("repository: failed to query installment by code: %w", err)
+		}
+		return nil, ErrInstallmentNotFound
+	}
+	err = rows.Scan(
 		&inst.ID, &inst.SaleID, &inst.ConnectionID, &inst.ReceivablesAccountID,
 		&inst.Acquirer, &inst.NSU, &inst.InstallmentNumber,
 		&inst.GrossAmount, &inst.MDRFee, &inst.NetAmount,
@@ -585,9 +550,12 @@ func (r *Repository) FindInstallmentByReceivableCode(ctx context.Context, acquir
 		&inst.CreatedAt, &inst.UpdatedAt,
 	)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrInstallmentNotFound
-		}
+		return nil, fmt.Errorf("repository: failed to query installment by code: %w", err)
+	}
+	if rows.Next() {
+		return nil, domain.ErrInstallmentAmbiguous
+	}
+	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("repository: failed to query installment by code: %w", err)
 	}
 
@@ -800,6 +768,12 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 	if filter.ReceivablesAccountID != "" {
 		conditions = append(conditions, fmt.Sprintf("receivables_account_id = $%d", argID))
 		args = append(args, filter.ReceivablesAccountID)
+		argID++
+	}
+
+	if filter.CompanyID != "" {
+		conditions = append(conditions, fmt.Sprintf("receivables_account_id IN (SELECT id FROM receivables_accounts WHERE company_id = $%d)", argID))
+		args = append(args, filter.CompanyID)
 		argID++
 	}
 

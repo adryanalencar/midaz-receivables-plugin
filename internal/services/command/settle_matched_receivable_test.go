@@ -58,9 +58,9 @@ func TestSettleMatchedReceivableHandler_Execute(t *testing.T) {
 			CheckingAccountAlias: "@merchant_z_bank_sicredi",
 		}
 
-		repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "SUMUP_NSU_100", 1).
+		repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "SUMUP_NSU_100", 1).
 			Return(inst1, nil)
-		repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerPagBank, "PAGBANK_NSU_200", 1).
+		repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerPagBank, "PAGBANK_NSU_200", 1).
 			Return(inst2, nil)
 
 		repo.On("FindReceivablesAccountByID", mock.Anything, "acc_rec_1").
@@ -140,7 +140,7 @@ func TestSettleMatchedReceivableHandler_Execute(t *testing.T) {
 			Status:            domain.InstallmentStatusReconciled,
 		}
 
-		repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "NSU_DONE", 1).
+		repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "NSU_DONE", 1).
 			Return(inst, nil)
 
 		handler := NewSettleMatchedReceivableHandler(repo, midazClient)

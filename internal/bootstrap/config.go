@@ -46,6 +46,10 @@ type Config struct {
 	// /v1/internal/* routes. Required, no default.
 	InternalAPIToken string `env:"INTERNAL_API_TOKEN"`
 
+	// Secret of the Arcv gateway, the only public entry point. Requests with it act for the company
+	// in X-Arcv-Company-Id. Empty = the user-facing /v1 routes only accept INTERNAL_API_TOKEN.
+	GatewayAPIToken string `env:"GATEWAY_API_TOKEN"`
+
 	// Inter-Plugin Integration (Open Finance Plugin :8085)
 	OpenFinancePluginURL string `env:"OPENFINANCE_PLUGIN_URL" default:"http://localhost:8085"`
 
@@ -97,6 +101,12 @@ func (c *Config) Validate() error {
 	}
 	if len(c.InternalAPIToken) < MinSecretLength {
 		return fmt.Errorf("config: INTERNAL_API_TOKEN must be set (at least %d characters)", MinSecretLength)
+	}
+	if c.GatewayAPIToken != "" && len(c.GatewayAPIToken) < MinSecretLength {
+		return fmt.Errorf("config: GATEWAY_API_TOKEN must have at least %d characters", MinSecretLength)
+	}
+	if c.GatewayAPIToken == c.InternalAPIToken {
+		return fmt.Errorf("config: GATEWAY_API_TOKEN and INTERNAL_API_TOKEN must be different")
 	}
 	return nil
 }

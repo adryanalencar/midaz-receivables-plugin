@@ -64,7 +64,7 @@ func aditumConn(t *testing.T, props map[string]any) (*domain.AcquirerConnection,
 
 func TestImportAditumEdi_BooksUnknownCompleteSale(t *testing.T) {
 	_, h, repo, ingestor := aditumConn(t, nil)
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerAditum, mock.Anything, mock.Anything).
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerAditum, mock.Anything, mock.Anything).
 		Return(nil, domain.ErrInstallmentNotFound)
 
 	file := ediFile(
@@ -89,10 +89,10 @@ func TestImportAditumEdi_ReschedulesBookedInstallmentAndReportsDivergence(t *tes
 		ExpectedSettlementDate: oldDate, Status: domain.InstallmentStatusPendingSettlement, MidazReceivableTxID: &txID}
 
 	// Padded NSU is unknown; the charges API stored it unpadded.
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerAditum, "000000000777", mock.Anything).
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerAditum, "000000000777", mock.Anything).
 		Return(nil, domain.ErrInstallmentNotFound)
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerAditum, "777", 1).Return(inst1, nil)
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerAditum, "777", 2).Return(inst2, nil)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerAditum, "777", 1).Return(inst1, nil)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerAditum, "777", 2).Return(inst2, nil)
 	repo.On("FindSaleByNSU", mock.Anything, "conn-a", "777").Return(&domain.Sale{ID: "s1", ConnectionID: "conn-a", NSU: "777"}, nil)
 	repo.On("SaveSaleWithInstallments", mock.Anything, mock.MatchedBy(func(s *domain.Sale) bool {
 		return len(s.Installments) == 1 && s.Installments[0].ID == "i1" &&
@@ -115,7 +115,7 @@ func TestImportAditumEdi_ReschedulesBookedInstallmentAndReportsDivergence(t *tes
 
 func TestImportAditumEdi_PartialUnknownSaleIsAnError(t *testing.T) {
 	_, h, repo, ingestor := aditumConn(t, nil)
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerAditum, mock.Anything, mock.Anything).
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerAditum, mock.Anything, mock.Anything).
 		Return(nil, domain.ErrInstallmentNotFound)
 
 	file := ediFile(ediCVLine("12345678000195", "000000000888", "20260320", "20260520", 2, 3, 1000, 30))

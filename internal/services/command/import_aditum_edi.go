@@ -229,7 +229,7 @@ func (h *ImportAditumEdiHandler) findStoredInstallments(ctx context.Context, sal
 	for _, nsu := range variants {
 		found := make(map[int]*domain.Installment)
 		for _, inst := range sale.Installments {
-			stored, err := h.repo.FindInstallmentByReceivableCode(ctx, domain.AcquirerAditum, nsu, inst.InstallmentNumber)
+			stored, err := h.repo.FindInstallmentByReceivableCode(ctx, sale.ConnectionID, domain.AcquirerAditum, nsu, inst.InstallmentNumber)
 			if errors.Is(err, domain.ErrInstallmentNotFound) || (err == nil && stored == nil) {
 				continue
 			}

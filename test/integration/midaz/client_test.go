@@ -57,7 +57,7 @@ func TestClient_CreateAccountAndSubAccount(t *testing.T) {
 	ctx := context.Background()
 
 	parentAlias := uniq("@receivables")
-	parentID, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, parentAlias, "Receivables", "deposit", nil)
+	parentID, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, parentAlias, "Receivables", "deposit", nil, "")
 	if err != nil {
 		t.Fatalf("create parent: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestClient_CreateAccountAndSubAccount(t *testing.T) {
 	}
 
 	childAlias := uniq("@receivables_sumup")
-	childID, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, childAlias, "Receivables SumUp", "deposit", &parentID)
+	childID, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, childAlias, "Receivables SumUp", "deposit", &parentID, "")
 	if err != nil {
 		t.Fatalf("create sub-account: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestClient_CreateAccountAndSubAccount(t *testing.T) {
 	}
 
 	t.Run("creating again is not an error", func(t *testing.T) {
-		if _, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, childAlias, "again", "deposit", &parentID); err != nil {
+		if _, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, childAlias, "again", "deposit", &parentID, ""); err != nil {
 			t.Fatalf("duplicate create: %v", err)
 		}
 	})

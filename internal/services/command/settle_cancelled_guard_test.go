@@ -13,7 +13,7 @@ import (
 
 func TestSettleMatchedReceivable_RejectsCancelledInstallment(t *testing.T) {
 	repo, midaz := new(MockRepository), new(MockMidazClient)
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "NSU_X", 1).Return(&domain.Installment{
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "NSU_X", 1).Return(&domain.Installment{
 		ID: "inst_x", Acquirer: domain.AcquirerSumUp, NSU: "NSU_X", InstallmentNumber: 1,
 		Status: domain.InstallmentStatusCancelled, MidazReceivableTxID: strPtr("rec_x"),
 	}, nil)

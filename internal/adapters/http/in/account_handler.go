@@ -1,6 +1,7 @@
 package in
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -44,6 +45,11 @@ func (h *AccountHandler) CreateAccount(c *fiber.Ctx) error {
 		})
 	}
 
+	// Callers acting for a company never choose the ledger, only internal services do.
+	input.CompanyID = callerCompany(c)
+	if input.CompanyID != "" {
+		input.OrganizationID, input.LedgerID = "", ""
+	}
 	if input.OrganizationID == "" {
 		input.OrganizationID = h.cfg.MidazOrganizationID
 	}
@@ -63,11 +69,15 @@ func (h *AccountHandler) CreateAccount(c *fiber.Ctx) error {
 
 // ListAccounts lists all managed receivables accounts.
 func (h *AccountHandler) ListAccounts(c *fiber.Ctx) error {
-	accounts, err := h.repo.ListReceivablesAccounts(c.Context())
+	accounts, err := h.repo.ListReceivablesAccounts(c.Context(), callerCompany(c))
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": err.Error(),
 		})
+	}
+
+	if accounts == nil {
+		accounts = []domain.ReceivablesAccount{}
 	}
 
 	return c.Status(fiber.StatusOK).JSON(accounts)
@@ -77,7 +87,7 @@ func (h *AccountHandler) ListAccounts(c *fiber.Ctx) error {
 func (h *AccountHandler) GetAccount(c *fiber.Ctx) error {
 	id := c.Params("id")
 	acc, err := h.repo.FindReceivablesAccountByID(c.Context(), id)
-	if err != nil {
+	if err != nil && !errors.Is(err, domain.ErrAccountNotFound) {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": err.Error(),
 		})

@@ -43,6 +43,7 @@ func (h *SettlementHandler) ListInstallments(c *fiber.Ctx) error {
 	}
 
 	filter := domain.CalendarFilter{
+		CompanyID:            callerCompany(c),
 		ReceivablesAccountID: strings.TrimSpace(c.Query("accountId")),
 	}
 

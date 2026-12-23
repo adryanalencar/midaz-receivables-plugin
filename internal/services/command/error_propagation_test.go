@@ -17,9 +17,9 @@ func TestCreateReceivablesAccount_PropagatesSubaccountErrors(t *testing.T) {
 	repo := new(MockRepository)
 	midazClient := new(MockMidazClient)
 
-	midazClient.On("CreateAccount", mock.Anything, "org_1", "led_1", "@merchant_b_receivables", "Merchant B", "creditCard", mock.Anything).
+	midazClient.On("CreateAccount", mock.Anything, "org_1", "led_1", "@merchant_b_receivables", "Merchant B", "creditCard", mock.Anything, mock.Anything).
 		Return("rec-uuid", nil)
-	midazClient.On("CreateAccount", mock.Anything, "org_1", "led_1", "@merchant_b_receivables_mdr", mock.Anything, "revenue", mock.Anything).
+	midazClient.On("CreateAccount", mock.Anything, "org_1", "led_1", "@merchant_b_receivables_mdr", mock.Anything, "revenue", mock.Anything, mock.Anything).
 		Return("", errors.New("midaz down"))
 
 	handler := NewCreateReceivablesAccountHandler(repo, midazClient, nil)
@@ -58,7 +58,7 @@ func TestSettleMatchedReceivable_ReportsFollowUpFailures(t *testing.T) {
 		CheckingAccountAlias: "@m_of_bank",
 	}
 
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "NSU_1", 1).Return(inst, nil)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "NSU_1", 1).Return(inst, nil)
 	repo.On("FindReceivablesAccountByID", mock.Anything, "acc_1").Return(acc, nil)
 	midazClient.On("CommitTransaction", mock.Anything, "org_1", "led_1", pendingTx).Return(nil)
 	midazClient.On("PostMultiSourceTransaction", mock.Anything, "org_1", "led_1", mock.Anything).Return("SETTLE-TX", nil)

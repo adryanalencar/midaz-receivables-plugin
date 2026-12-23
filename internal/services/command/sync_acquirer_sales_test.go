@@ -113,8 +113,8 @@ func TestSyncAcquirerSales_FirstRunBackfillsInDailySlices(t *testing.T) {
 	posted := "tx-old"
 	repo := new(MockRepository)
 	repo.On("FindAcquirerConnectionByID", mock.Anything, "conn-1").Return(conn, nil)
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "NEW-1", 1).Return(nil, domain.ErrInstallmentNotFound)
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "OLD-1", 1).
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "NEW-1", 1).Return(nil, domain.ErrInstallmentNotFound)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "OLD-1", 1).
 		Return(&domain.Installment{MidazReceivableTxID: &posted}, nil)
 	repo.On("UpdateConnectionSyncState", mock.Anything, "conn-1", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
@@ -183,7 +183,7 @@ func TestSyncAcquirerSales_IngestFailureKeepsWatermarkBeforeFailedSlice(t *testi
 
 	repo := new(MockRepository)
 	repo.On("FindAcquirerConnectionByID", mock.Anything, "conn-1").Return(conn, nil)
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "BAD-1", 1).Return(nil, domain.ErrInstallmentNotFound)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "BAD-1", 1).Return(nil, domain.ErrInstallmentNotFound)
 	repo.On("UpdateConnectionSyncState", mock.Anything, "conn-1", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
 	ingestor := &fakeIngestor{failNSU: map[string]error{"BAD-1": errors.New("midaz down")}}

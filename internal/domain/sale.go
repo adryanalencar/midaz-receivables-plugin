@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
@@ -65,42 +66,65 @@ type Installment struct {
 	UpdatedAt              time.Time         `json:"updatedAt"`
 }
 
-// DeterministicReceivableCode generates the idempotent Midaz transaction code for D+0 agenda booking.
-func (i *Installment) DeterministicReceivableCode() string {
-	return "REC-" + string(i.Acquirer) + "-" + i.NSU + "-" + decimal.NewFromInt(int64(i.InstallmentNumber)).String()
+// Codes have the form <PREFIX>-<ACQUIRER>-<NSU>-<INSTALLMENT_NUMBER>@<connection id without dashes>.
+// The NSU is only unique inside an acquirer connection. Every company shares one Midaz ledger, so
+// without the connection two merchants with the same NSU would share the idempotency key and the
+// second sale would replay the first one's transaction.
+const codeConnectionSeparator = "@"
+
+// DeterministicCode generates the idempotent Midaz transaction code of an installment.
+func (i *Installment) DeterministicCode(prefix string) string {
+	code := prefix + "-" + string(i.Acquirer) + "-" + i.NSU + "-" + strconv.Itoa(i.InstallmentNumber)
+	if i.ConnectionID != "" {
+		code += codeConnectionSeparator + strings.ReplaceAll(i.ConnectionID, "-", "")
+	}
+	return code
 }
+
+// DeterministicReceivableCode generates the idempotent Midaz transaction code for D+0 agenda booking.
+func (i *Installment) DeterministicReceivableCode() string { return i.DeterministicCode("REC") }
 
 // DeterministicFundingCode generates the idempotent Midaz transaction code for the D+0 funding step.
-func (i *Installment) DeterministicFundingCode() string {
-	return "FUND-" + string(i.Acquirer) + "-" + i.NSU + "-" + decimal.NewFromInt(int64(i.InstallmentNumber)).String()
-}
+func (i *Installment) DeterministicFundingCode() string { return i.DeterministicCode("FUND") }
 
 // DeterministicSettlementCode generates the idempotent Midaz transaction code for D+X settlement extinguishment.
-func (i *Installment) DeterministicSettlementCode() string {
-	return "SETTLE-" + string(i.Acquirer) + "-" + i.NSU + "-" + decimal.NewFromInt(int64(i.InstallmentNumber)).String()
+func (i *Installment) DeterministicSettlementCode() string { return i.DeterministicCode("SETTLE") }
+
+// ReceivableRef identifies an installment by the parts of its receivable code.
+type ReceivableRef struct {
+	ConnectionID      string // empty in codes issued before the connection was part of them
+	Acquirer          AcquirerType
+	NSU               string
+	InstallmentNumber int
 }
 
-// ParseDeterministicReceivableCode extracts acquirer, nsu, and installment number from a REC- transaction code.
-func ParseDeterministicReceivableCode(code string) (AcquirerType, string, int, error) {
-	// Expected format: REC-<ACQUIRER>-<NSU>-<INSTALLMENT_NUMBER>
+// ParseDeterministicReceivableCode splits a REC- transaction code.
+func ParseDeterministicReceivableCode(code string) (ReceivableRef, error) {
+	var ref ReceivableRef
 	if !strings.HasPrefix(code, "REC-") {
-		return "", "", 0, fmt.Errorf("invalid receivable code prefix: %s", code)
+		return ref, fmt.Errorf("invalid receivable code prefix: %s", code)
 	}
 
-	parts := strings.Split(code, "-")
+	body := code
+	if at := strings.LastIndex(code, codeConnectionSeparator); at >= 0 {
+		// An NSU may contain the separator, so only a valid id counts as the connection.
+		if id, err := uuid.Parse(code[at+1:]); err == nil {
+			ref.ConnectionID, body = id.String(), code[:at]
+		}
+	}
+
+	parts := strings.Split(body, "-")
 	if len(parts) < 4 {
-		return "", "", 0, fmt.Errorf("invalid receivable code structure: %s", code)
+		return ref, fmt.Errorf("invalid receivable code structure: %s", code)
 	}
 
-	acquirer := AcquirerType(parts[1])
-	installmentNumStr := parts[len(parts)-1]
-	installmentNum, err := strconv.Atoi(installmentNumStr)
+	number, err := strconv.Atoi(parts[len(parts)-1])
 	if err != nil {
-		return "", "", 0, fmt.Errorf("invalid installment number in code %s: %w", code, err)
+		return ref, fmt.Errorf("invalid installment number in code %s: %w", code, err)
 	}
 
-	// NSU can contain dashes, so join middle parts
-	nsu := strings.Join(parts[2:len(parts)-1], "-")
-
-	return acquirer, nsu, installmentNum, nil
+	ref.Acquirer = AcquirerType(parts[1])
+	ref.NSU = strings.Join(parts[2:len(parts)-1], "-") // the NSU can contain dashes
+	ref.InstallmentNumber = number
+	return ref, nil
 }

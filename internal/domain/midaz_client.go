@@ -14,13 +14,34 @@ import (
 var ErrMidazIdempotencyKeyInUse = errors.New("midaz: idempotency key already in use (request in flight or previous attempt failed)")
 
 // MidazIdempotencyKey returns the deterministic X-Idempotency key sent with a transaction code.
-// Codes are deterministic per acquirer/NSU/installment (FUND-, REC-, SETTLE-), so reprocessing
+// Codes are deterministic per connection/NSU/installment (FUND-, REC-, SETTLE-), so reprocessing
 // the same sale always reuses the same key.
 func MidazIdempotencyKey(code string) string {
 	if code == "" {
 		return ""
 	}
 	return "rec:" + code
+}
+
+// Metadata keys shared with the Open Finance plugin.
+const (
+	// MetadataCompanyID holds the company (Arcv gateway id) that owns a Midaz account.
+	MetadataCompanyID = "arcv_company_id"
+	// MetadataRole holds the role of a Midaz account, such as RoleMotherAccount.
+	MetadataRole      = "arcv_role"
+	RoleMotherAccount = "mother_account"
+)
+
+// MidazAccount is an account as registered in Midaz.
+type MidazAccount struct {
+	ID       string         `json:"id"`
+	Alias    string         `json:"alias"`
+	Metadata map[string]any `json:"metadata"`
+}
+
+// OwnedBy reports whether the account is marked as belonging to the company.
+func (a *MidazAccount) OwnedBy(companyID string) bool {
+	return a != nil && companyID != "" && a.Metadata[MetadataCompanyID] == companyID
 }
 
 // MidazTransactionPayload encapsulates the fields needed to post double-entry transactions to Midaz.
@@ -74,7 +95,12 @@ type IMidazLedgerClient interface {
 	EnsureAcquirerInternalAccount(ctx context.Context, organizationID, ledgerID string, acquirer AcquirerType) (string, error)
 
 	// CreateAccount provisions an internal account in Midaz, supporting native parentAccountId hierarchy.
-	CreateAccount(ctx context.Context, organizationID, ledgerID, alias, name, accountType string, parentAccountID *string) (string, error)
+	// A non-empty companyID is recorded in the account metadata. When the alias is already taken the
+	// existing account is returned, whoever owns it.
+	CreateAccount(ctx context.Context, organizationID, ledgerID, alias, name, accountType string, parentAccountID *string, companyID string) (string, error)
+
+	// FindAccount retrieves an account by id or by alias. Returns nil when it does not exist.
+	FindAccount(ctx context.Context, organizationID, ledgerID, idOrAlias string) (*MidazAccount, error)
 
 	// CheckAccountExists verifies whether an account alias exists in Midaz.
 	CheckAccountExists(ctx context.Context, organizationID, ledgerID, alias string) (bool, error)

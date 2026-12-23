@@ -25,7 +25,7 @@ func (m *MockRepo) FindReceivablesAccountByID(ctx context.Context, id string) (*
 func (m *MockRepo) FindReceivablesAccountByAlias(ctx context.Context, alias string) (*domain.ReceivablesAccount, error) {
 	return nil, nil
 }
-func (m *MockRepo) ListReceivablesAccounts(ctx context.Context) ([]domain.ReceivablesAccount, error) {
+func (m *MockRepo) ListReceivablesAccounts(ctx context.Context, companyID string) ([]domain.ReceivablesAccount, error) {
 	return nil, nil
 }
 func (m *MockRepo) CreateAcquirerConnection(ctx context.Context, conn *domain.AcquirerConnection) error {
@@ -52,7 +52,7 @@ func (m *MockRepo) SaveSaleWithInstallments(ctx context.Context, sale *domain.Sa
 func (m *MockRepo) FindSaleByNSU(ctx context.Context, connectionID, nsu string) (*domain.Sale, error) {
 	return nil, nil
 }
-func (m *MockRepo) FindInstallmentByReceivableCode(ctx context.Context, acquirer domain.AcquirerType, nsu string, installmentNumber int) (*domain.Installment, error) {
+func (m *MockRepo) FindInstallmentByReceivableCode(ctx context.Context, connectionID string, acquirer domain.AcquirerType, nsu string, installmentNumber int) (*domain.Installment, error) {
 	return nil, nil
 }
 func (m *MockRepo) UpdateInstallmentFundingTxID(ctx context.Context, installmentID, txID string) error {

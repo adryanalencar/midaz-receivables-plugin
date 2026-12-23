@@ -8,6 +8,7 @@ import (
 // tied to a Mother Account (CNPJ profile) and linked to dedicated subaccounts.
 type ReceivablesAccount struct {
 	ID                     string    `json:"id"`
+	CompanyID              string    `json:"companyId,omitempty"` // Owner company in the Arcv gateway, empty for accounts created before companies existed
 	OrganizationID         string    `json:"organizationId"`
 	LedgerID               string    `json:"ledgerId"`
 	MidazAccountID         string    `json:"midazAccountId"`

@@ -237,7 +237,7 @@ func (h *SyncAcquirerSalesHandler) allInstallmentsPosted(ctx context.Context, sa
 		return false, nil
 	}
 	for _, inst := range sale.Installments {
-		stored, err := h.repo.FindInstallmentByReceivableCode(ctx, sale.Acquirer, sale.NSU, inst.InstallmentNumber)
+		stored, err := h.repo.FindInstallmentByReceivableCode(ctx, sale.ConnectionID, sale.Acquirer, sale.NSU, inst.InstallmentNumber)
 		if errors.Is(err, domain.ErrInstallmentNotFound) || (err == nil && stored == nil) {
 			return false, nil
 		}

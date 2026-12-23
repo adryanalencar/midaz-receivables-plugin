@@ -33,8 +33,8 @@ func (m *MockRepository) FindReceivablesAccountByAlias(ctx context.Context, alia
 	return args.Get(0).(*domain.ReceivablesAccount), args.Error(1)
 }
 
-func (m *MockRepository) ListReceivablesAccounts(ctx context.Context) ([]domain.ReceivablesAccount, error) {
-	args := m.Called(ctx)
+func (m *MockRepository) ListReceivablesAccounts(ctx context.Context, companyID string) ([]domain.ReceivablesAccount, error) {
+	args := m.Called(ctx, companyID)
 	return args.Get(0).([]domain.ReceivablesAccount), args.Error(1)
 }
 
@@ -84,8 +84,8 @@ func (m *MockRepository) FindSaleByNSU(ctx context.Context, connectionID, nsu st
 	return args.Get(0).(*domain.Sale), args.Error(1)
 }
 
-func (m *MockRepository) FindInstallmentByReceivableCode(ctx context.Context, acquirer domain.AcquirerType, nsu string, installmentNumber int) (*domain.Installment, error) {
-	args := m.Called(ctx, acquirer, nsu, installmentNumber)
+func (m *MockRepository) FindInstallmentByReceivableCode(ctx context.Context, connectionID string, acquirer domain.AcquirerType, nsu string, installmentNumber int) (*domain.Installment, error) {
+	args := m.Called(ctx, connectionID, acquirer, nsu, installmentNumber)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
@@ -121,9 +121,17 @@ func (m *MockMidazClient) EnsureAcquirerInternalAccount(ctx context.Context, org
 	return args.String(0), args.Error(1)
 }
 
-func (m *MockMidazClient) CreateAccount(ctx context.Context, organizationID, ledgerID, alias, name, accountType string, parentAccountID *string) (string, error) {
-	args := m.Called(ctx, organizationID, ledgerID, alias, name, accountType, parentAccountID)
+func (m *MockMidazClient) CreateAccount(ctx context.Context, organizationID, ledgerID, alias, name, accountType string, parentAccountID *string, companyID string) (string, error) {
+	args := m.Called(ctx, organizationID, ledgerID, alias, name, accountType, parentAccountID, companyID)
 	return args.String(0), args.Error(1)
+}
+
+func (m *MockMidazClient) FindAccount(ctx context.Context, organizationID, ledgerID, idOrAlias string) (*domain.MidazAccount, error) {
+	args := m.Called(ctx, organizationID, ledgerID, idOrAlias)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*domain.MidazAccount), args.Error(1)
 }
 
 func (m *MockMidazClient) CheckAccountExists(ctx context.Context, organizationID, ledgerID, alias string) (bool, error) {

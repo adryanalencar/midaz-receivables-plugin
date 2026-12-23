@@ -51,7 +51,7 @@ flowchart TD
   "reconciliationId": "decision-42",
   "targetOpenFinanceAccount": "@merchant_of_sicredi",
   "settlementDate": "2026-12-18T00:00:00Z",
-  "items": [{ "receivableCode": "REC-SUMUP-987654321-1", "amount": "97.00" }],
+  "items": [{ "receivableCode": "REC-SUMUP-987654321-1@5f0c2c1e7b0d4b7c9a3e2d1f0a9b8c7d", "amount": "97.00" }],
   "deductions": [{ "feeType": "MACHINE_RENTAL", "chargedBy": "SUMUP", "description": "POS rental", "amount": "49.90" }]
 }
 ```
@@ -97,6 +97,9 @@ MIDAZ_LEDGER_ID=01948df2-0000-7000-8000-000000000002
 # Arcv internal API (same value in both plugins and in the reconciler; Authorization: Bearer)
 INTERNAL_API_TOKEN=                # required, min 32 chars (openssl rand -hex 32)
 
+# Arcv gateway (same value in the gateway and in every service behind it)
+GATEWAY_API_TOKEN=                 # min 32 chars, different from INTERNAL_API_TOKEN
+
 # Open Finance plugin (notified after settlement)
 OPENFINANCE_PLUGIN_URL=http://localhost:8085
 ```
@@ -115,6 +118,17 @@ Acquirer webhooks (`/v1/webhooks/{sumup|pagbank|aditum}/:connection_id`) are rej
 | Aditum | `Authorization` | Bearer/Basic equal to the token or webhook secret | `token` or `webhookSecret` |
 
 A connection only accepts webhooks on its own acquirer route. `/v1/internal/*` requires `Authorization: Bearer <INTERNAL_API_TOKEN>` (constant-time check).
+
+Every other `/v1` route needs one of two callers. There is no CORS: browsers only reach the plugin through the gateway.
+
+| Token | Caller | Reach |
+|---|---|---|
+| `GATEWAY_API_TOKEN` | Arcv gateway, with the company in `X-Arcv-Company-Id` | Only the accounts, connections, installments and sales of that company. Anything else answers `404` |
+| `INTERNAL_API_TOKEN` | Arcv reconciler and Open Finance plugin | Every company |
+
+`company_id` is stored on the receivables account and, in Midaz, in the `arcv_company_id` metadata. When a company creates a receivables account, the mother account and the default checking account must carry its `arcv_company_id`. Accounts created before companies existed have no `company_id` and are invisible through the gateway until they are linked.
+
+The NSU is only unique inside an acquirer connection, so every transaction code (and its Midaz idempotency key) ends with `@<connection id>`. Codes issued without it are still accepted by `/v1/internal/settlements` when they match a single connection.
 
 ---
 
