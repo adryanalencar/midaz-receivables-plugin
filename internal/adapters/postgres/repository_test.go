@@ -237,14 +237,14 @@ func TestGetReceivablesCalendar(t *testing.T) {
 		"gross_amount", "mdr_fee", "net_amount",
 		"expected_settlement_date", "actual_settlement_date", "status",
 		"midaz_receivable_tx_id", "midaz_settlement_tx_id",
-		"reconciliation_id",
+		"reconciliation_id", "reversal_reason", "reversed_at", "acquirer_debit_amount",
 		"created_at", "updated_at",
 	}).AddRow(
 		"inst-001", "sale-001", "conn-001", "acc-001",
 		"SUMUP", "NSU-987654", 1,
 		decimal.NewFromFloat(100.00), decimal.NewFromFloat(3.00), decimal.NewFromFloat(97.00),
 		expectedDate, nil, status,
-		nil, nil, nil,
+		nil, nil, nil, nil, nil, decimal.NewFromFloat(97.00),
 		now, now,
 	)
 
@@ -262,6 +262,8 @@ func TestGetReceivablesCalendar(t *testing.T) {
 	assert.Equal(t, "inst-001", installments[0].ID)
 	assert.Equal(t, "SUMUP", string(installments[0].Acquirer))
 	assert.Equal(t, "97", installments[0].NetAmount.String())
+	require.NotNil(t, installments[0].AcquirerDebitAmount)
+	assert.Equal(t, "97", installments[0].AcquirerDebitAmount.String())
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 

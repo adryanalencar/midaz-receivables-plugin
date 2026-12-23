@@ -847,11 +847,11 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 		       gross_amount, mdr_fee, net_amount,
 		       expected_settlement_date, actual_settlement_date, status,
 		       midaz_receivable_tx_id, midaz_settlement_tx_id,
-		       reconciliation_id,
+		       reconciliation_id, reversal_reason, reversed_at, acquirer_debit_amount,
 		       created_at, updated_at
 		FROM receivables_installments
 		%s
-		ORDER BY expected_settlement_date ASC
+		ORDER BY expected_settlement_date ASC, id ASC
 		LIMIT $%d OFFSET $%d
 	`, whereClause, argID, argID+1)
 
@@ -867,7 +867,9 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 	for rows.Next() {
 		var inst domain.Installment
 		var actualSettlementDate sql.NullTime
-		var midazRecTxID, midazSettleTxID, reconciliationID sql.NullString
+		var midazRecTxID, midazSettleTxID, reconciliationID, reversalReason sql.NullString
+		var reversedAt sql.NullTime
+		var acquirerDebit decimal.NullDecimal
 
 		if err := rows.Scan(
 			&inst.ID, &inst.SaleID, &inst.ConnectionID, &inst.ReceivablesAccountID,
@@ -875,7 +877,7 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 			&inst.GrossAmount, &inst.MDRFee, &inst.NetAmount,
 			&inst.ExpectedSettlementDate, &actualSettlementDate, &inst.Status,
 			&midazRecTxID, &midazSettleTxID,
-			&reconciliationID,
+			&reconciliationID, &reversalReason, &reversedAt, &acquirerDebit,
 			&inst.CreatedAt, &inst.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("repository: failed to scan calendar installment: %w", err)
@@ -892,6 +894,15 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 		}
 		if reconciliationID.Valid {
 			inst.ReconciliationID = &reconciliationID.String
+		}
+		if reversalReason.Valid {
+			inst.ReversalReason = &reversalReason.String
+		}
+		if reversedAt.Valid {
+			inst.ReversedAt = &reversedAt.Time
+		}
+		if acquirerDebit.Valid {
+			inst.AcquirerDebitAmount = &acquirerDebit.Decimal
 		}
 
 		installments = append(installments, inst)
