@@ -49,7 +49,7 @@ func (m *MockRepo) UpdateConnectionStatus(ctx context.Context, id string, status
 func (m *MockRepo) ListConnectionOverviews(ctx context.Context, companyID string) ([]domain.ConnectionOverview, error) {
 	return nil, nil
 }
-func (m *MockRepo) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string) error {
+func (m *MockRepo) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string, status domain.ConnectionStatus) error {
 	return nil
 }
 func (m *MockRepo) ReplaceAgreedRates(ctx context.Context, id string, rates []domain.AgreedRate) error {

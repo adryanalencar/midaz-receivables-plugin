@@ -10,10 +10,11 @@
 | `POST` | `/v1/accounts/receivables` | Provisions a new receivables account in Midaz | Bearer / API Key |
 | `GET` | `/v1/accounts/receivables` | Lists all managed receivables accounts | Bearer / API Key |
 | `GET` | `/v1/accounts/receivables/:id` | Retrieves receivables account details | Bearer / API Key |
-| `POST` | `/v1/accounts/receivables/:id/connections` | Links an acquirer connection (credentials) to account. `agreedRates` is required, see `/rates` | Bearer / API Key |
+| `POST` | `/v1/accounts/receivables/:id/connections` | Links an acquirer connection (credentials) to account. `agreedRates` is required, see `/rates`. `409` when the acquirer has a disconnected connection, unless `anotherAccount` is `true`: its sales would be posted twice | Bearer / API Key |
 | `GET` | `/v1/accounts/receivables/:id/connections` | Lists all acquirer connections bound to account | Bearer / API Key |
 | `GET` | `/v1/connections` | Lists the connections with open receivables and, for the sales of the last 30 days, the total fee and `fees`: what was charged by card brand, payment method and number of installments. `agreedRates`: the table saved by the merchant | Bearer / API Key |
-| `PUT` | `/v1/connections/:id/secret` | Replaces the acquirer key, after checking it with the acquirer | Bearer / API Key |
+| `PUT` | `/v1/connections/:id/secret` | Replaces the acquirer key, after checking it with the acquirer. Also brings a disconnected connection back, from where it stopped | Bearer / API Key |
+| `DELETE` | `/v1/connections/:id` | Disconnects: erases the key, stops the sync and sets `INACTIVE`. The connection and its sales stay, and are still settled | Bearer / API Key |
 | `PUT` | `/v1/connections/:id/rates` | Replaces the rates agreed with the acquirer: `{"rates":[{"cardBrand":"visa","paymentMethod":"CREDIT_CARD","installmentsFrom":2,"installmentsTo":6,"rate":"4.59"}]}`, `rate` in percent. At least one is required: without the table the sales are not fetched. The rates also give the fee of the sales the acquirer sends without it (`feeEstimated`) | Bearer / API Key |
 | `POST` | `/v1/connections/:id/sync` | Manually triggers sync for a specific connection | Bearer / API Key |
 | `GET` | `/v1/agenda?connectionId=` | Unpaid installments summed by expected day and connection, overdue ones included | Bearer / API Key |

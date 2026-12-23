@@ -9,7 +9,7 @@ type ConnectionStatus string
 
 const (
 	ConnectionStatusActive   ConnectionStatus = "ACTIVE"
-	ConnectionStatusInactive ConnectionStatus = "INACTIVE"
+	ConnectionStatusInactive ConnectionStatus = "INACTIVE" // disconnected by the merchant, without the key
 	ConnectionStatusExpired  ConnectionStatus = "EXPIRED"
 	ConnectionStatusError    ConnectionStatus = "ERROR"
 )
@@ -56,16 +56,26 @@ func (c *ConnectionCredentials) secret() string {
 	return cmp.Or(c.Token, c.APIKey, c.ClientSecret)
 }
 
+// WithoutSecret returns a copy without the keys that open the account at the acquirer.
+func (c ConnectionCredentials) WithoutSecret() ConnectionCredentials {
+	c.Token, c.APIKey, c.ClientID, c.ClientSecret, c.AdditionalProperties = "", "", "", "", nil
+	return c
+}
+
 // WithSecret returns a copy that uses another key and keeps everything else, such as the merchant
-// code and the webhook secret.
-func (c ConnectionCredentials) WithSecret(secret string) ConnectionCredentials {
+// code and the webhook secret. The acquirer decides the field when there was no key.
+func (c ConnectionCredentials) WithSecret(acquirer AcquirerType, secret string) ConnectionCredentials {
 	switch {
 	case c.Token != "":
 		c.Token = secret
 	case c.APIKey != "":
 		c.APIKey = secret
-	default:
+	case c.ClientSecret != "":
 		c.ClientSecret = secret
+	case acquirer == AcquirerSumUp:
+		c.APIKey = secret
+	default:
+		c.Token = secret
 	}
 	return c
 }
