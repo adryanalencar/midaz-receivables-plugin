@@ -803,6 +803,12 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 		argID++
 	}
 
+	if filter.ConnectionID != "" {
+		conditions = append(conditions, fmt.Sprintf("connection_id = $%d", argID))
+		args = append(args, filter.ConnectionID)
+		argID++
+	}
+
 	if filter.Acquirer != nil {
 		conditions = append(conditions, fmt.Sprintf("acquirer = $%d", argID))
 		args = append(args, *filter.Acquirer)

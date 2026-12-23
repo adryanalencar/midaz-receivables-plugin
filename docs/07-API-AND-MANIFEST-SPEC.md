@@ -15,6 +15,9 @@
 | `GET` | `/v1/connections` | Lists the connections with open receivables and the fee of the last 30 days | Bearer / API Key |
 | `PUT` | `/v1/connections/:id/secret` | Replaces the acquirer key, after checking it with the acquirer | Bearer / API Key |
 | `POST` | `/v1/connections/:id/sync` | Manually triggers sync for a specific connection | Bearer / API Key |
+| `GET` | `/v1/agenda?connectionId=` | Unpaid installments summed by expected day and connection, overdue ones included | Bearer / API Key |
+| `GET` | `/v1/sales?connectionId=&status=&nsu=&from=&to=&limit=&offset=` | Sales, newest first, with the totals of the filter. `status`: `OPEN`, `OVERDUE`, `SETTLED`, `CANCELLED`, `CHARGEBACK` | Bearer / API Key |
+| `GET` | `/v1/sales/:id` | A sale with its installments | Bearer / API Key |
 | `GET` | `/v1/accounts/receivables/:id/calendar` | Retrieves future receivables calendar and settlements | Bearer / API Key |
 | `POST` | `/v1/webhooks/sumup/:connection_id` | Inbound webhook for SumUp events (HMAC signed) | Webhook Signature |
 | `POST` | `/v1/webhooks/pagbank/:connection_id` | Inbound webhook for PagBank events | Webhook Token |

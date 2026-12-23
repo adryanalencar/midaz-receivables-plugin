@@ -37,6 +37,9 @@ type SettleMatchedReceivableInput struct {
 	SettlementDate           time.Time                 `json:"settlementDate"`
 	Items                    []MatchedReceivableItem   `json:"items"`
 	Deductions               []SettlementDeductionItem `json:"deductions,omitempty"` // Tariffs/deductions deducted by acquirer
+	// Surplus is what the deposit has above the receivables, such as cents of rounding. It belongs to
+	// no installment, so it comes from the external account.
+	Surplus decimal.Decimal `json:"surplus"`
 }
 
 // ErrSettlementFollowUpFailed signals that the settlement was posted to Midaz but at least one
@@ -95,6 +98,9 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input SettleMatchedReceivableInput) (*SettlementResult, error) {
 	if len(input.Items) == 0 {
 		return nil, fmt.Errorf("settle_matched_receivable: no matched items provided")
+	}
+	if input.Surplus.IsNegative() {
+		return nil, fmt.Errorf("%w: the surplus cannot be negative", ErrSettlementConflict)
 	}
 
 	settlementDate := input.SettlementDate
@@ -185,6 +191,16 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 		return h.finishSettlement(ctx, input, &SettlementResult{MidazTransactionID: postedTxID, AlreadySettled: true}, resolvedInstallments, settlementDate)
 	}
 
+	receivablesCount := len(sourceLegs)
+	if input.Surplus.IsPositive() {
+		sourceLegs = append(sourceLegs, domain.TransactionSourceLeg{
+			AccountAlias: domain.ExternalBRLAccountAlias,
+			Amount:       input.Surplus,
+			Description:  "Deposit above the receivables",
+			Metadata:     map[string]any{"reason": "ROUNDING", "bank_tx_id": input.BankTransactionID},
+		})
+	}
+
 	totalSourcesAmount := decimal.Zero
 	for _, leg := range sourceLegs {
 		totalSourcesAmount = totalSourcesAmount.Add(leg.Amount)
@@ -227,7 +243,7 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 	}
 
 	if !input.TotalDepositAmount.IsZero() && !totalSourcesAmount.Sub(totalDeductions).Equal(input.TotalDepositAmount) {
-		return nil, fmt.Errorf("%w: receivables %s minus deductions %s do not equal the deposit %s", ErrSettlementConflict,
+		return nil, fmt.Errorf("%w: receivables and surplus %s minus deductions %s do not equal the deposit %s", ErrSettlementConflict,
 			totalSourcesAmount.StringFixed(2), totalDeductions.StringFixed(2), input.TotalDepositAmount.StringFixed(2))
 	}
 
@@ -245,7 +261,7 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 	settlePayload := &domain.MultiSourceTransactionPayload{
 		ChartOfAccountsGroupName: "OPEN_FINANCE_SYNC",
 		Description: fmt.Sprintf("Open Finance Deposit %s (Conciliated with %d Receivables)",
-			input.BankTransactionID, len(sourceLegs)),
+			input.BankTransactionID, receivablesCount),
 		Code:                    input.BankTransactionID,
 		TotalAmount:             totalSourcesAmount,
 		AssetCode:               "BRL",
@@ -255,7 +271,7 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 		Metadata: map[string]any{
 			"reconciliation_id":       input.ReconciliationID,
 			"bank_tx_id":              input.BankTransactionID,
-			"receivables_count":       len(sourceLegs),
+			"receivables_count":       receivablesCount,
 			"deductions_count":        len(deductionLegs),
 			"settlement_date":         settlementDate.Format("2006-01-02"),
 			"reconciliation_strategy": "MULTI_SOURCE_SETTLEMENT",

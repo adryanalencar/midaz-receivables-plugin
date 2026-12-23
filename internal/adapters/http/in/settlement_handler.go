@@ -34,7 +34,7 @@ func NewSettlementHandler(
 }
 
 // ListInstallments returns installments across all receivables accounts.
-// Query params: accountId, status, acquirer, from, to (YYYY-MM-DD), limit, offset.
+// Query params: accountId, connectionId, status, acquirer, from, to (YYYY-MM-DD), limit, offset.
 func (h *SettlementHandler) ListInstallments(c *fiber.Ctx) error {
 	if h.repo == nil {
 		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
@@ -46,6 +46,12 @@ func (h *SettlementHandler) ListInstallments(c *fiber.Ctx) error {
 		CompanyID:            callerCompany(c),
 		ReceivablesAccountID: strings.TrimSpace(c.Query("accountId")),
 	}
+
+	connectionID, ok := queryUUID(c, "connectionId")
+	if !ok {
+		return badRequest(c, "connectionId must be a UUID")
+	}
+	filter.ConnectionID = connectionID
 
 	if v := strings.TrimSpace(c.Query("status")); v != "" {
 		status := domain.InstallmentStatus(strings.ToUpper(v))

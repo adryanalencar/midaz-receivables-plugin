@@ -15,6 +15,7 @@ import (
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/adapters/providers/sumup"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/bootstrap"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/crypto"
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/services/command"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/services/query"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/workers"
@@ -154,6 +155,11 @@ func main() {
 		cfg.GatewayAPIToken,
 	)
 
+	var salesRepo domain.SalesQueryRepository // stays a nil interface without the database
+	if repo != nil {
+		salesRepo = repo
+	}
+	httpIn.RegisterSalesRoutes(router, httpIn.NewSalesHandler(salesRepo))
 	httpIn.RegisterSaleReversalRoutes(router, httpIn.NewSaleReversalHandler(cfg, reverseSaleHandler))
 
 	// 12. Run Service with Graceful Shutdown
