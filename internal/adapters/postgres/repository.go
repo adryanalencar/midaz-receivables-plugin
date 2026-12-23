@@ -865,7 +865,7 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 		       i.midaz_receivable_tx_id, i.midaz_settlement_tx_id,
 		       i.reconciliation_id, i.reversal_reason, i.reversed_at, i.acquirer_debit_amount,
 		       i.created_at, i.updated_at,
-		       s.sale_date, s.payment_method, s.card_brand, s.installments_count
+		       s.sale_date, s.payment_method, s.card_brand, s.installments_count, s.fee_estimated
 		FROM (
 			SELECT * FROM receivables_installments
 			%s
@@ -894,6 +894,7 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 		var saleDate sql.NullTime
 		var paymentMethod, cardBrand sql.NullString
 		var installmentsCount sql.NullInt64
+		var feeEstimated sql.NullBool
 
 		if err := rows.Scan(
 			&inst.ID, &inst.SaleID, &inst.ConnectionID, &inst.ReceivablesAccountID,
@@ -903,7 +904,7 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 			&midazRecTxID, &midazSettleTxID,
 			&reconciliationID, &reversalReason, &reversedAt, &acquirerDebit,
 			&inst.CreatedAt, &inst.UpdatedAt,
-			&saleDate, &paymentMethod, &cardBrand, &installmentsCount,
+			&saleDate, &paymentMethod, &cardBrand, &installmentsCount, &feeEstimated,
 		); err != nil {
 			return nil, fmt.Errorf("repository: failed to scan calendar installment: %w", err)
 		}
@@ -933,6 +934,7 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 			inst.SaleDate = &saleDate.Time
 		}
 		inst.PaymentMethod, inst.CardBrand, inst.InstallmentsCount = paymentMethod.String, cardBrand.String, int(installmentsCount.Int64)
+		inst.FeeEstimated = feeEstimated.Bool
 
 		installments = append(installments, inst)
 	}

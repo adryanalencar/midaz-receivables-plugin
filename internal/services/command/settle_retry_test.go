@@ -121,3 +121,45 @@ func TestSettle_SurplusComesFromTheExternalAccount(t *testing.T) {
 	require.NoError(t, err)
 	midaz.AssertExpectations(t)
 }
+
+// The fee booked from the agreed rates was a guess; the deposit shows the real one, above or below it.
+func TestSettle_CorrectsEstimatedFeesInTheMDRAccount(t *testing.T) {
+	adjustment := SettlementDeductionItem{FeeType: FeeTypeMDRAdjustment, ChargedBy: "PAGBANK", Amount: decimal.NewFromInt(2)}
+	run := func(deposit, excess string, deductions ...SettlementDeductionItem) (*domain.MultiSourceTransactionPayload, error) {
+		repo, midaz := new(MockRepository), new(MockMidazClient)
+		repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "A", 1).
+			Return(installment("A", domain.InstallmentStatusPendingSettlement, "", ""), nil)
+		repo.On("FindReceivablesAccountByID", mock.Anything, "acc").Return(&domain.ReceivablesAccount{ID: "acc", AccountAlias: "@rec"}, nil)
+		repo.On("MarkInstallmentReconciled", mock.Anything, "inst_A", "MIDAZ-1", "group-1", mock.Anything).Return(nil)
+		midaz.On("CommitTransaction", mock.Anything, "org", "led", "rec_A").Return(nil)
+		var posted *domain.MultiSourceTransactionPayload
+		midaz.On("PostMultiSourceTransaction", mock.Anything, "org", "led", mock.Anything).
+			Run(func(args mock.Arguments) { posted = args.Get(3).(*domain.MultiSourceTransactionPayload) }).Return("MIDAZ-1", nil)
+
+		in := settleInput("REC-SUMUP-A-1")
+		in.TotalDepositAmount, in.FeeExcess, in.Deductions = decimal.RequireFromString(deposit), decimal.RequireFromString(excess), deductions
+		_, err := NewSettleMatchedReceivableHandler(repo, midaz).Settle(context.Background(), in)
+		return posted, err
+	}
+
+	tx, err := run("48", "0", adjustment)
+	require.NoError(t, err)
+	require.Len(t, tx.Deductions, 1)
+	require.Equal(t, domain.MDRAccountAlias("@rec"), tx.Deductions[0].AccountAlias)
+
+	tx, err = run("51.50", "1.50")
+	require.NoError(t, err)
+	require.Len(t, tx.Sources, 2)
+	require.Equal(t, domain.MDRAccountAlias("@rec"), tx.Sources[1].AccountAlias)
+	require.Equal(t, "51.5", tx.TotalAmount.String())
+
+	for _, wrong := range []func() (*domain.MultiSourceTransactionPayload, error){
+		func() (*domain.MultiSourceTransactionPayload, error) { return run("49", "1", adjustment) },
+		func() (*domain.MultiSourceTransactionPayload, error) { return run("49", "-1") },
+		func() (*domain.MultiSourceTransactionPayload, error) { return run("51", "2") },
+	} {
+		tx, err := wrong()
+		require.ErrorIs(t, err, ErrSettlementConflict)
+		require.Nil(t, tx)
+	}
+}

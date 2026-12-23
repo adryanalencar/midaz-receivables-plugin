@@ -40,7 +40,14 @@ type SettleMatchedReceivableInput struct {
 	// Surplus is what the deposit has above the receivables, such as cents of rounding. It belongs to
 	// no installment, so it comes from the external account.
 	Surplus decimal.Decimal `json:"surplus"`
+	// FeeExcess is how much the fees booked from the agreed rates were above what the acquirer kept. It
+	// goes back from the MDR account to the deposit.
+	FeeExcess decimal.Decimal `json:"feeExcess"`
 }
+
+// FeeTypeMDRAdjustment is a deduction for sales fees above the ones booked from the agreed rates. It
+// belongs with the other sales fees, in the MDR account.
+const FeeTypeMDRAdjustment = "MDR_ADJUSTMENT"
 
 // ErrSettlementFollowUpFailed signals that the settlement was posted to Midaz but at least one
 // follow-up step (marking installments as reconciled or notifying Open Finance) failed.
@@ -99,8 +106,8 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 	if len(input.Items) == 0 {
 		return nil, fmt.Errorf("settle_matched_receivable: no matched items provided")
 	}
-	if input.Surplus.IsNegative() {
-		return nil, fmt.Errorf("%w: the surplus cannot be negative", ErrSettlementConflict)
+	if input.Surplus.IsNegative() || input.FeeExcess.IsNegative() {
+		return nil, fmt.Errorf("%w: the surplus and the fee excess cannot be negative", ErrSettlementConflict)
 	}
 
 	settlementDate := input.SettlementDate
@@ -191,7 +198,26 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 		return h.finishSettlement(ctx, input, &SettlementResult{MidazTransactionID: postedTxID, AlreadySettled: true}, resolvedInstallments, settlementDate)
 	}
 
+	mdrAccountAlias := parentAccount.MDRRevenueAccountAlias
+	if mdrAccountAlias == "" {
+		mdrAccountAlias = domain.MDRAccountAlias(parentAccount.AccountAlias)
+	}
+
 	receivablesCount := len(sourceLegs)
+	if input.FeeExcess.IsPositive() {
+		// Midaz refuses an account on both sides of a transaction, and the two cancel each other out.
+		for _, ded := range input.Deductions {
+			if ded.FeeType == FeeTypeMDRAdjustment {
+				return nil, fmt.Errorf("%w: the fees cannot be both above and below the agreed rates", ErrSettlementConflict)
+			}
+		}
+		sourceLegs = append(sourceLegs, domain.TransactionSourceLeg{
+			AccountAlias: mdrAccountAlias,
+			Amount:       input.FeeExcess,
+			Description:  "Fees below the agreed rates",
+			Metadata:     map[string]any{"reason": FeeTypeMDRAdjustment, "bank_tx_id": input.BankTransactionID},
+		})
+	}
 	if input.Surplus.IsPositive() {
 		sourceLegs = append(sourceLegs, domain.TransactionSourceLeg{
 			AccountAlias: domain.ExternalBRLAccountAlias,
@@ -228,8 +254,12 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 	for _, ded := range input.Deductions {
 		if ded.Amount.IsPositive() && feeAccountAlias != "" {
 			totalDeductions = totalDeductions.Add(ded.Amount)
+			alias := feeAccountAlias
+			if ded.FeeType == FeeTypeMDRAdjustment {
+				alias = mdrAccountAlias
+			}
 			deductionLegs = append(deductionLegs, domain.TransactionDestinationLeg{
-				AccountAlias: feeAccountAlias,
+				AccountAlias: alias,
 				Amount:       ded.Amount,
 				Description:  fmt.Sprintf("%s Deduction: %s", ded.ChargedBy, ded.Description),
 				Metadata: map[string]any{
@@ -243,7 +273,7 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 	}
 
 	if !input.TotalDepositAmount.IsZero() && !totalSourcesAmount.Sub(totalDeductions).Equal(input.TotalDepositAmount) {
-		return nil, fmt.Errorf("%w: receivables and surplus %s minus deductions %s do not equal the deposit %s", ErrSettlementConflict,
+		return nil, fmt.Errorf("%w: receivables, surplus and fee excess %s minus deductions %s do not equal the deposit %s", ErrSettlementConflict,
 			totalSourcesAmount.StringFixed(2), totalDeductions.StringFixed(2), input.TotalDepositAmount.StringFixed(2))
 	}
 

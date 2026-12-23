@@ -53,11 +53,14 @@ flowchart TD
   "settlementDate": "2026-12-18T00:00:00Z",
   "items": [{ "receivableCode": "REC-SUMUP-987654321-1@5f0c2c1e7b0d4b7c9a3e2d1f0a9b8c7d", "amount": "97.00" }],
   "deductions": [{ "feeType": "MACHINE_RENTAL", "chargedBy": "SUMUP", "description": "POS rental", "amount": "49.90" }],
-  "surplus": "0.03"
+  "surplus": "0.03",
+  "feeExcess": "0"
 }
 ```
 
-Receivables plus `surplus` minus `deductions` must equal the deposit. `surplus` (optional) is money that belongs to no installment, such as cents of rounding; it is posted from `@external/BRL`.
+Receivables plus `surplus` and `feeExcess` minus `deductions` must equal the deposit. `surplus` (optional) is money that belongs to no installment, such as cents of rounding; it is posted from `@external/BRL`.
+
+Sales whose fee came from the agreed rates (`feeEstimated` in the installments) are corrected with the fee the deposit reveals: above the agreed rate, a deduction of type `MDR_ADJUSTMENT`; below it, `feeExcess`. Both are posted against the MDR account, so it ends with what the acquirer really charged.
 
 ---
 

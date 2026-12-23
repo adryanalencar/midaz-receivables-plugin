@@ -96,6 +96,7 @@ type Installment struct {
 	PaymentMethod     string     `json:"paymentMethod,omitempty"`
 	CardBrand         string     `json:"cardBrand,omitempty"`
 	InstallmentsCount int        `json:"installmentsCount,omitempty"`
+	FeeEstimated      bool       `json:"feeEstimated,omitempty"` // the fee comes from the agreed rates, not from the acquirer
 }
 
 // Codes have the form <PREFIX>-<ACQUIRER>-<NSU>-<INSTALLMENT_NUMBER>@<connection id without dashes>.
