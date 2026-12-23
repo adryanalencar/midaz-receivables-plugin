@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -240,6 +241,7 @@ func TestGetReceivablesCalendar(t *testing.T) {
 		"midaz_receivable_tx_id", "midaz_settlement_tx_id",
 		"reconciliation_id", "reversal_reason", "reversed_at", "acquirer_debit_amount",
 		"created_at", "updated_at",
+		"sale_date", "payment_method", "card_brand", "installments_count",
 	}).AddRow(
 		"inst-001", "sale-001", "conn-001", "acc-001",
 		"SUMUP", "NSU-987654", 1,
@@ -247,6 +249,7 @@ func TestGetReceivablesCalendar(t *testing.T) {
 		expectedDate, nil, status,
 		nil, nil, nil, nil, nil, decimal.NewFromFloat(97.00),
 		now, now,
+		now, "CREDIT_CARD", "VISA", 3,
 	)
 
 	mock.ExpectQuery("SELECT (.+) FROM receivables_installments WHERE receivables_account_id = \\$1").
@@ -265,6 +268,8 @@ func TestGetReceivablesCalendar(t *testing.T) {
 	assert.Equal(t, "97", installments[0].NetAmount.String())
 	require.NotNil(t, installments[0].AcquirerDebitAmount)
 	assert.Equal(t, "97", installments[0].AcquirerDebitAmount.String())
+	require.NotNil(t, installments[0].SaleDate)
+	assert.Equal(t, "CREDIT_CARD VISA 3", fmt.Sprintf("%s %s %d", installments[0].PaymentMethod, installments[0].CardBrand, installments[0].InstallmentsCount))
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 

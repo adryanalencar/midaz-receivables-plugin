@@ -64,6 +64,12 @@ type Installment struct {
 	ReconciliationID       *string           `json:"reconciliationId,omitempty"` // Reference supplied by the external reconciler when the installment was settled
 	CreatedAt              time.Time         `json:"createdAt"`
 	UpdatedAt              time.Time         `json:"updatedAt"`
+
+	// About the sale of the installment. Only the receivables calendar fills them in.
+	SaleDate          *time.Time `json:"saleDate,omitempty"`
+	PaymentMethod     string     `json:"paymentMethod,omitempty"`
+	CardBrand         string     `json:"cardBrand,omitempty"`
+	InstallmentsCount int        `json:"installmentsCount,omitempty"`
 }
 
 // Codes have the form <PREFIX>-<ACQUIRER>-<NSU>-<INSTALLMENT_NUMBER>@<connection id without dashes>.

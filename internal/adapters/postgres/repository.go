@@ -816,17 +816,22 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 	}
 
 	query := fmt.Sprintf(`
-		SELECT id, sale_id, connection_id, receivables_account_id,
-		       acquirer, nsu, installment_number,
-		       gross_amount, mdr_fee, net_amount,
-		       expected_settlement_date, actual_settlement_date, status,
-		       midaz_receivable_tx_id, midaz_settlement_tx_id,
-		       reconciliation_id, reversal_reason, reversed_at, acquirer_debit_amount,
-		       created_at, updated_at
-		FROM receivables_installments
-		%s
-		ORDER BY expected_settlement_date ASC, id ASC
-		LIMIT $%d OFFSET $%d
+		SELECT i.id, i.sale_id, i.connection_id, i.receivables_account_id,
+		       i.acquirer, i.nsu, i.installment_number,
+		       i.gross_amount, i.mdr_fee, i.net_amount,
+		       i.expected_settlement_date, i.actual_settlement_date, i.status,
+		       i.midaz_receivable_tx_id, i.midaz_settlement_tx_id,
+		       i.reconciliation_id, i.reversal_reason, i.reversed_at, i.acquirer_debit_amount,
+		       i.created_at, i.updated_at,
+		       s.sale_date, s.payment_method, s.card_brand, s.installments_count
+		FROM (
+			SELECT * FROM receivables_installments
+			%s
+			ORDER BY expected_settlement_date ASC, id ASC
+			LIMIT $%d OFFSET $%d
+		) i
+		LEFT JOIN acquirer_sales s ON s.id = i.sale_id
+		ORDER BY i.expected_settlement_date ASC, i.id ASC
 	`, whereClause, argID, argID+1)
 
 	args = append(args, limit, offset)
@@ -844,6 +849,9 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 		var midazRecTxID, midazSettleTxID, reconciliationID, reversalReason sql.NullString
 		var reversedAt sql.NullTime
 		var acquirerDebit decimal.NullDecimal
+		var saleDate sql.NullTime
+		var paymentMethod, cardBrand sql.NullString
+		var installmentsCount sql.NullInt64
 
 		if err := rows.Scan(
 			&inst.ID, &inst.SaleID, &inst.ConnectionID, &inst.ReceivablesAccountID,
@@ -853,6 +861,7 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 			&midazRecTxID, &midazSettleTxID,
 			&reconciliationID, &reversalReason, &reversedAt, &acquirerDebit,
 			&inst.CreatedAt, &inst.UpdatedAt,
+			&saleDate, &paymentMethod, &cardBrand, &installmentsCount,
 		); err != nil {
 			return nil, fmt.Errorf("repository: failed to scan calendar installment: %w", err)
 		}
@@ -878,6 +887,10 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 		if acquirerDebit.Valid {
 			inst.AcquirerDebitAmount = &acquirerDebit.Decimal
 		}
+		if saleDate.Valid {
+			inst.SaleDate = &saleDate.Time
+		}
+		inst.PaymentMethod, inst.CardBrand, inst.InstallmentsCount = paymentMethod.String, cardBrand.String, int(installmentsCount.Int64)
 
 		installments = append(installments, inst)
 	}
