@@ -33,7 +33,8 @@ type SalesSummary struct {
 	FeeAmount   decimal.Decimal `json:"feeAmount"`
 }
 
-// SalesFee is what the acquirer charged on one kind of sale, over the same sales as SalesSummary.
+// SalesFee is what the acquirer charged on one kind of sale, over the same sales as SalesSummary,
+// except those whose fee was estimated from the agreed rates.
 // FeeAmount / GrossAmount is the rate really charged, to be compared with AgreedRate.
 type SalesFee struct {
 	CardBrand         string          `json:"cardBrand,omitempty"` // as the acquirer writes it

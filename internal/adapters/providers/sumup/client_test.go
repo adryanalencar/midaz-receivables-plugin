@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -202,4 +203,61 @@ func TestSumUpAdapter_FetchSales_FollowsNextLinks(t *testing.T) {
 	require.Len(t, sales, 2)
 	assert.Equal(t, "NSU_1", sales[0].NSU)
 	assert.Equal(t, "NSU_2", sales[1].NSU)
+}
+
+// The history only has what SumUp documents for it; fee, brand and debit or credit are in the full transaction.
+func TestSumUpAdapter_CompleteSale(t *testing.T) {
+	full := `{"id":"tx-1","transaction_code":"T1","amount":100,"timestamp":"2026-12-01T10:00:00Z","status":"SUCCESSFUL",
+		"payment_type":"POS","installments_count":3,"fee_amount":4.59,"process_as":"CREDIT","card":{"type":"MASTERCARD","last_4_digits":"1234"}}`
+	status := http.StatusOK
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer k", r.Header.Get("Authorization"))
+		if r.URL.Path == "/v0.1/me/transactions/history" {
+			_, _ = w.Write([]byte(`{"items":[{"id":"tx-1","transaction_code":"T1","amount":100,"timestamp":"2026-12-01T10:00:00Z","status":"SUCCESSFUL","payment_type":"POS","installments_count":3}]}`))
+			return
+		}
+		assert.Equal(t, "/v0.1/me/transactions", r.URL.Path)
+		assert.Equal(t, "tx-1", r.URL.Query().Get("id"))
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(full))
+	}))
+	defer ts.Close()
+
+	adapter, creds := NewAdapter(ts.URL, ts.Client()), &domain.ConnectionCredentials{APIKey: "k"}
+	sales, err := adapter.FetchSales(context.Background(), creds, domain.SalesFilter{})
+	require.NoError(t, err)
+	require.Len(t, sales, 1)
+	require.True(t, sales[0].FeeMissing)
+
+	sale := sales[0]
+	sale.ConnectionID, sale.ReceivablesAccountID = "conn", "acc"
+	require.NoError(t, adapter.CompleteSale(context.Background(), creds, &sale))
+	assert.False(t, sale.FeeMissing)
+	assert.Equal(t, "MASTERCARD", sale.CardBrand)
+	assert.Equal(t, "CREDIT_CARD", sale.PaymentMethod)
+	assert.Equal(t, "95.41", sale.TotalNetAmount.String())
+	assert.Equal(t, "conn", sale.ConnectionID)
+	assert.Len(t, sale.Installments, 3)
+
+	full = strings.Replace(full, `"amount":100`, `"amount":90`, 1)
+	assert.ErrorContains(t, adapter.CompleteSale(context.Background(), creds, &sales[0]), "does not match")
+	status = http.StatusTooManyRequests
+	assert.ErrorContains(t, adapter.CompleteSale(context.Background(), creds, &sales[0]), "HTTP 429")
+}
+
+func TestSumUpTransaction_Payment(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tx            SumUpTransaction
+		method, brand string
+	}{
+		"debit":       {SumUpTransaction{ProcessAs: "DEBIT", Card: &SumUpCard{Type: "VISA"}}, "DEBIT_CARD", "VISA"},
+		"credit":      {SumUpTransaction{ProcessAs: "CREDIT", Card: &SumUpCard{Type: "ELO"}}, "CREDIT_CARD", "ELO"},
+		"brand field": {SumUpTransaction{Card: &SumUpCard{Type: "DEBIT", Brand: "VISA"}}, "DEBIT_CARD", "VISA"},
+		"pix":         {SumUpTransaction{PaymentType: "APM", EntryMode: "qr code pix"}, "PIX", ""},
+		"boleto":      {SumUpTransaction{PaymentType: "BOLETO"}, "BOLETO", ""},
+	} {
+		method, brand := tc.tx.payment()
+		assert.Equal(t, tc.method, method, name)
+		assert.Equal(t, tc.brand, brand, name)
+	}
 }

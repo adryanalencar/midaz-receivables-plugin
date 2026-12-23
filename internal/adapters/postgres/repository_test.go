@@ -92,13 +92,14 @@ func TestCreateAcquirerConnection(t *testing.T) {
 		Status:               domain.ConnectionStatusActive,
 		AutoSyncEnabled:      true,
 		SyncIntervalMinutes:  60,
+		AgreedRates:          []domain.AgreedRate{{PaymentMethod: "PIX", InstallmentsFrom: 1, InstallmentsTo: 1, Rate: decimal.RequireFromString("0.99")}},
 	}
 
 	mock.ExpectExec("INSERT INTO acquirer_connections").
 		WithArgs(
 			conn.ID, conn.ReceivablesAccountID, conn.AcquirerType, conn.DisplayName,
 			conn.CredentialsEncrypted, conn.Status, conn.AutoSyncEnabled, conn.SyncIntervalMinutes,
-			sqlmock.AnyArg(), sqlmock.AnyArg(),
+			sqlmock.AnyArg(), sqlmock.AnyArg(), `[{"paymentMethod":"PIX","installmentsFrom":1,"installmentsTo":1,"rate":"0.99"}]`,
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
@@ -119,12 +120,12 @@ func TestFindAcquirerConnectionByID(t *testing.T) {
 		"id", "receivables_account_id", "acquirer_type", "display_name",
 		"credentials_encrypted", "status", "auto_sync_enabled", "sync_interval_minutes",
 		"last_sync_at", "last_sync_status", "last_sync_error",
-		"created_at", "updated_at",
+		"created_at", "updated_at", "agreed_rates",
 	}).AddRow(
 		"conn-001", "acc-001", "SUMUP", "SumUp Main POS",
 		"encrypted_base64_payload", "ACTIVE", true, 60,
 		nil, nil, nil,
-		now, now,
+		now, now, []byte(`[{"paymentMethod":"PIX","installmentsFrom":1,"installmentsTo":1,"rate":"0.99"}]`),
 	)
 
 	mock.ExpectQuery("SELECT (.+) FROM acquirer_connections WHERE id = \\$1").
@@ -137,6 +138,7 @@ func TestFindAcquirerConnectionByID(t *testing.T) {
 	assert.Equal(t, "conn-001", conn.ID)
 	assert.Equal(t, domain.AcquirerSumUp, conn.AcquirerType)
 	assert.Equal(t, "encrypted_base64_payload", conn.CredentialsEncrypted)
+	assert.Len(t, conn.AgreedRates, 1)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -183,7 +185,7 @@ func TestSaveSaleWithInstallments(t *testing.T) {
 			sale.ID, sale.ConnectionID, sale.ReceivablesAccountID, sale.Acquirer,
 			sale.NSU, sale.TID, sale.AuthorizationCode, sale.SaleDate,
 			sale.GrossAmount, sale.TotalMDRFee, sale.TotalNetAmount,
-			sale.InstallmentsCount, sale.PaymentMethod, sale.CardBrand, sqlmock.AnyArg(),
+			sale.InstallmentsCount, sale.PaymentMethod, sale.CardBrand, sqlmock.AnyArg(), false,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("sale-001"))
 
@@ -241,7 +243,7 @@ func TestGetReceivablesCalendar(t *testing.T) {
 		"midaz_receivable_tx_id", "midaz_settlement_tx_id",
 		"reconciliation_id", "reversal_reason", "reversed_at", "acquirer_debit_amount",
 		"created_at", "updated_at",
-		"sale_date", "payment_method", "card_brand", "installments_count",
+		"sale_date", "payment_method", "card_brand", "installments_count", "fee_estimated",
 	}).AddRow(
 		"inst-001", "sale-001", "conn-001", "acc-001",
 		"SUMUP", "NSU-987654", 1,
@@ -249,7 +251,7 @@ func TestGetReceivablesCalendar(t *testing.T) {
 		expectedDate, nil, status,
 		nil, nil, nil, nil, nil, decimal.NewFromFloat(97.00),
 		now, now,
-		now, "CREDIT_CARD", "VISA", 3,
+		now, "CREDIT_CARD", "VISA", 3, true,
 	)
 
 	mock.ExpectQuery("SELECT (.+) FROM receivables_installments WHERE receivables_account_id = \\$1").
@@ -269,6 +271,7 @@ func TestGetReceivablesCalendar(t *testing.T) {
 	require.NotNil(t, installments[0].AcquirerDebitAmount)
 	assert.Equal(t, "97", installments[0].AcquirerDebitAmount.String())
 	require.NotNil(t, installments[0].SaleDate)
+	assert.True(t, installments[0].FeeEstimated)
 	assert.Equal(t, "CREDIT_CARD VISA 3", fmt.Sprintf("%s %s %d", installments[0].PaymentMethod, installments[0].CardBrand, installments[0].InstallmentsCount))
 	assert.NoError(t, mock.ExpectationsWereMet())
 }

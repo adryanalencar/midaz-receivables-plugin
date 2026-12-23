@@ -99,6 +99,7 @@ func TestSyncAcquirerSales_FirstRunBackfillsInDailySlices(t *testing.T) {
 		ID: "conn-1", ReceivablesAccountID: "acc-1", AcquirerType: domain.AcquirerSumUp,
 		Status: domain.ConnectionStatusActive, AutoSyncEnabled: true,
 		CredentialsEncrypted: encryptedCreds(t, enc, domain.ConnectionCredentials{APIKey: "k"}),
+		AgreedRates:          testRates,
 	}
 
 	provider := &fakeProvider{acquirer: domain.AcquirerSumUp, sales: func(call int, _ domain.SalesFilter) ([]domain.Sale, error) {
@@ -147,6 +148,7 @@ func TestSyncAcquirerSales_IncrementalWindowStartsAtWatermarkMinusOverlap(t *tes
 		ID: "conn-1", AcquirerType: domain.AcquirerSumUp, Status: domain.ConnectionStatusActive,
 		LastSyncAt:           &watermark,
 		CredentialsEncrypted: encryptedCreds(t, enc, domain.ConnectionCredentials{APIKey: "k"}),
+		AgreedRates:          testRates,
 	}
 	provider := &fakeProvider{acquirer: domain.AcquirerSumUp}
 	factory := providers.NewFactory()
@@ -171,6 +173,7 @@ func TestSyncAcquirerSales_IngestFailureKeepsWatermarkBeforeFailedSlice(t *testi
 	conn := &domain.AcquirerConnection{
 		ID: "conn-1", AcquirerType: domain.AcquirerSumUp, Status: domain.ConnectionStatusActive,
 		CredentialsEncrypted: encryptedCreds(t, enc, domain.ConnectionCredentials{APIKey: "k"}),
+		AgreedRates:          testRates,
 	}
 	provider := &fakeProvider{acquirer: domain.AcquirerSumUp, sales: func(call int, _ domain.SalesFilter) ([]domain.Sale, error) {
 		if call == 1 {
@@ -210,6 +213,7 @@ func TestSyncAcquirerSales_FetchErrorOnFirstRunKeepsBackfillWindow(t *testing.T)
 	conn := &domain.AcquirerConnection{
 		ID: "conn-1", AcquirerType: domain.AcquirerSumUp, Status: domain.ConnectionStatusActive,
 		CredentialsEncrypted: encryptedCreds(t, enc, domain.ConnectionCredentials{APIKey: "k"}),
+		AgreedRates:          testRates,
 	}
 	provider := &fakeProvider{acquirer: domain.AcquirerSumUp, sales: func(int, domain.SalesFilter) ([]domain.Sale, error) {
 		return nil, errors.New("HTTP 503")
@@ -246,4 +250,91 @@ func TestSyncAcquirerSales_RejectsInactiveAndConcurrentRuns(t *testing.T) {
 	require.True(t, h.acquire("conn-busy"))
 	_, err = h.Execute(context.Background(), "conn-busy")
 	assert.ErrorIs(t, err, ErrSyncAlreadyRunning)
+}
+
+// testRates covers debit only, so a credit sale without fee cannot be estimated.
+var testRates = []domain.AgreedRate{{CardBrand: "visa", PaymentMethod: "DEBIT_CARD", InstallmentsFrom: 1, InstallmentsTo: 1, Rate: decimal.RequireFromString("1.49")}}
+
+// completingProvider is an acquirer whose listing leaves the fee out.
+type completingProvider struct {
+	fakeProvider
+	completed []string
+}
+
+func (p *completingProvider) CompleteSale(_ context.Context, _ *domain.ConnectionCredentials, sale *domain.Sale) error {
+	p.completed = append(p.completed, sale.NSU)
+	sale.FeeMissing = false
+	return nil
+}
+
+func TestSyncAcquirerSales_CompletesOnlyNewSales(t *testing.T) {
+	enc := testEncryptor(t)
+	synced := time.Now().UTC().Add(-time.Hour)
+	conn := &domain.AcquirerConnection{
+		ID: "conn-1", AcquirerType: domain.AcquirerSumUp, Status: domain.ConnectionStatusActive, LastSyncAt: &synced,
+		CredentialsEncrypted: encryptedCreds(t, enc, domain.ConnectionCredentials{APIKey: "k"}), AgreedRates: testRates,
+	}
+	provider := &completingProvider{fakeProvider: fakeProvider{acquirer: domain.AcquirerSumUp, sales: func(call int, _ domain.SalesFilter) ([]domain.Sale, error) {
+		if call > 0 {
+			return nil, nil
+		}
+		booked, fresh := oneInstallmentSale("OLD"), oneInstallmentSale("NEW")
+		booked.FeeMissing, fresh.FeeMissing = true, true
+		return []domain.Sale{booked, fresh}, nil
+	}}}
+	factory := providers.NewFactory()
+	factory.Register(provider)
+
+	posted := "tx"
+	repo := new(MockRepository)
+	repo.On("FindAcquirerConnectionByID", mock.Anything, "conn-1").Return(conn, nil)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, mock.Anything, "OLD", 1).Return(&domain.Installment{MidazReceivableTxID: &posted}, nil)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, mock.Anything, "NEW", 1).Return(nil, domain.ErrInstallmentNotFound)
+	repo.On("UpdateConnectionSyncState", mock.Anything, "conn-1", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+
+	ingestor := &fakeIngestor{}
+	_, err := NewSyncAcquirerSalesHandler(repo, factory, enc, ingestor, syncTestConfig()).Execute(context.Background(), "conn-1")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"NEW"}, provider.completed)
+	assert.Equal(t, []string{"NEW"}, ingestor.ingested)
+}
+
+func TestSyncAcquirerSales_RequiresAgreedRates(t *testing.T) {
+	provider := &fakeProvider{acquirer: domain.AcquirerSumUp}
+	factory := providers.NewFactory()
+	factory.Register(provider)
+	repo := new(MockRepository)
+	repo.On("FindAcquirerConnectionByID", mock.Anything, "conn-1").Return(&domain.AcquirerConnection{ID: "conn-1", AcquirerType: domain.AcquirerSumUp, Status: domain.ConnectionStatusActive}, nil)
+	repo.On("UpdateConnectionSyncState", mock.Anything, "conn-1", SyncStatusError, mock.Anything, mock.Anything).Return(nil)
+
+	_, err := NewSyncAcquirerSalesHandler(repo, factory, testEncryptor(t), &fakeIngestor{}, syncTestConfig()).Execute(context.Background(), "conn-1")
+	assert.ErrorIs(t, err, domain.ErrNoAgreedRates)
+	assert.Empty(t, provider.calls)
+}
+
+// The acquirer has not closed the last day: what it has is booked, and the watermark waits for the rest.
+func TestSyncAcquirerSales_StopsAtADayNotReady(t *testing.T) {
+	enc := testEncryptor(t)
+	now := time.Now().UTC()
+	synced := now.Add(-24 * time.Hour)
+	conn := &domain.AcquirerConnection{
+		ID: "conn-1", AcquirerType: domain.AcquirerPagBank, Status: domain.ConnectionStatusActive, LastSyncAt: &synced,
+		CredentialsEncrypted: encryptedCreds(t, enc, domain.ConnectionCredentials{Token: "k"}), AgreedRates: testRates,
+	}
+	provider := &fakeProvider{acquirer: domain.AcquirerPagBank, sales: func(int, domain.SalesFilter) ([]domain.Sale, error) {
+		return []domain.Sale{oneInstallmentSale("A")}, domain.ErrSalesNotReady
+	}}
+	factory := providers.NewFactory()
+	factory.Register(provider)
+	repo := new(MockRepository)
+	repo.On("FindAcquirerConnectionByID", mock.Anything, "conn-1").Return(conn, nil)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, mock.Anything, "A", 1).Return(nil, domain.ErrInstallmentNotFound)
+	repo.On("UpdateConnectionSyncState", mock.Anything, "conn-1", SyncStatusSuccess, (*string)(nil), synced).Return(nil).Once()
+
+	ingestor := &fakeIngestor{}
+	_, err := NewSyncAcquirerSalesHandler(repo, factory, enc, ingestor, syncTestConfig()).Execute(context.Background(), "conn-1")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"A"}, ingestor.ingested)
+	assert.Len(t, provider.calls, 1)
+	repo.AssertExpectations(t)
 }

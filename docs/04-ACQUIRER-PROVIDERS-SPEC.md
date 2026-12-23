@@ -65,13 +65,15 @@ Stored in `acquirer_connections.credentials_encrypted`:
    - `GET /v0.1/me/payouts`
    - Returns date ranges, scheduled payout dates, and transaction IDs bundled into each bank wire.
 
+The `/v0.1/me/*` endpoints are deprecated: the current ones are `/v2.1/merchants/{merchant_code}/transactions` and `/history`.
+
 ### 2.4. Normalization to Domain Contracts
 - `Sale.Acquirer`: `"SUMUP"`
 - `Sale.NSU`: `transaction_code` (e.g. `"TD4K9X8L"`)
 - `Sale.TID`: `id`
 - `Sale.GrossAmount`: `amount` (e.g. 150.00)
-- `Sale.TotalMDRFee`: `fee_amount` (e.g. 4.50)
-- `Sale.TotalNetAmount`: `net_amount` (e.g. 145.50)
+- `Sale.TotalMDRFee`: `fee_amount` (e.g. 4.50), only sent by `GET /v0.1/me/transactions?id=`, read once for each new sale, with the brand (`card.type`) and `process_as`
+- `Sale.TotalNetAmount`: gross minus fee
 - `Sale.InstallmentsCount`: `installments_count` (e.g. 3)
 
 ---
@@ -87,6 +89,17 @@ Stored in `acquirer_connections.credentials_encrypted`:
   "client_secret": "pbg_secret_xyz"
 }
 ```
+
+With `merchant_code` (the establishment number) the `token` is the one of the **EDI statement**, and sales are read from it
+instead of the charges. The account token gives no fee, so its sales use the agreed rates. A connection cannot change from
+one to the other: they identify the same sale differently.
+
+EDI: `GET https://edi.api.pagbank.com.br/movement/v3.00/transactional/{date}?pageNumber=1&pageSize=1000`, Basic auth, one day
+per request, available from the next day on (header `VALIDADO: TRUE`). There is one line per payment of a sale, grouped by
+`codigo_transacao`; the fee is `valor_total_transacao - taxa_parcela_comprador - valor_liquido_transacao`. The NSU is
+`<nsu>-<first 8 characters of codigo_transacao>`, because machines repeat it. Only sales (`tipo_evento` 1) are read:
+cancellations and chargebacks are not handled yet, and a split sale is refused. Written from the
+[documentation](https://developer.pagbank.com.br/docs/cenarios-de-teste); there is no sandbox.
 
 ### 3.2. Webhook Routing
 * **Endpoint:** `POST /v1/webhooks/pagbank/:connection_id`

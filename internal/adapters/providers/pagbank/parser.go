@@ -103,9 +103,6 @@ func NormalizeSale(charge *PagBankCharge, connectionID, receivablesAccountID str
 	var fee decimal.Decimal
 	if charge.Fees != nil && charge.Fees.Seller > 0 {
 		fee = decimal.NewFromInt(charge.Fees.Seller).DivRound(hundred, 2)
-	} else {
-		// Default estimation if not provided in payload (e.g. 2.99%)
-		fee = gross.Mul(decimal.RequireFromString("0.0299")).Round(2)
 	}
 
 	net := gross.Sub(fee)
@@ -147,6 +144,7 @@ func NormalizeSale(charge *PagBankCharge, connectionID, receivablesAccountID str
 		PaymentMethod:        paymentMethod,
 		CardBrand:            cardBrand,
 		Installments:         make([]domain.Installment, installmentsCount),
+		FeeMissing:           fee.IsZero(), // the Orders API does not send it
 		CreatedAt:            time.Now().UTC(),
 	}
 

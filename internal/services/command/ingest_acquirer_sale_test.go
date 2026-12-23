@@ -8,6 +8,7 @@ import (
 
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -243,4 +244,44 @@ func TestIngestAcquirerSaleHandler_Execute(t *testing.T) {
 			},
 		}))
 	})
+}
+
+func TestIngestAcquirerSale_FeeNotSentByTheAcquirer(t *testing.T) {
+	run := func(stored *domain.Sale, method string) (*domain.Sale, error) {
+		repo, midaz := new(MockRepository), new(MockMidazClient)
+		repo.On("FindAcquirerConnectionByID", mock.Anything, "conn").Return(&domain.AcquirerConnection{ID: "conn", ReceivablesAccountID: "acc", AgreedRates: testRates}, nil)
+		repo.On("FindReceivablesAccountByID", mock.Anything, "acc").Return(&domain.ReceivablesAccount{ID: "acc", AccountAlias: "@a"}, nil)
+		if stored != nil {
+			repo.On("FindSaleByNSU", mock.Anything, "conn", "1").Return(stored, nil)
+		} else {
+			repo.On("FindSaleByNSU", mock.Anything, "conn", "1").Return(nil, domain.ErrSaleNotFound)
+		}
+		var saved *domain.Sale
+		booked := "tx"
+		repo.On("SaveSaleWithInstallments", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			saved = args.Get(1).(*domain.Sale)
+			saved.Installments[0].MidazFundingTxID, saved.Installments[0].MidazReceivableTxID = &booked, &booked
+		}).Return(nil)
+
+		hundred := decimal.NewFromInt(100)
+		sale := &domain.Sale{
+			ConnectionID: "conn", Acquirer: domain.AcquirerPagBank, NSU: "1", GrossAmount: hundred, InstallmentsCount: 1, CardBrand: "VISA",
+			PaymentMethod: method, FeeMissing: true, Installments: []domain.Installment{{InstallmentNumber: 1, GrossAmount: hundred, NetAmount: hundred}},
+		}
+		err := NewIngestAcquirerSaleHandler(repo, midaz).Execute(context.Background(), IngestAcquirerSaleInput{Sale: sale})
+		return saved, err
+	}
+
+	saved, err := run(nil, "DEBIT_CARD")
+	require.NoError(t, err)
+	assert.True(t, saved.FeeEstimated)
+	assert.Equal(t, "98.51", saved.Installments[0].NetAmount.String())
+
+	saved, err = run(nil, "CREDIT_CARD")
+	assert.ErrorIs(t, err, domain.ErrNoAgreedRate)
+	assert.Nil(t, saved, "nothing is stored or booked with a made up fee")
+
+	saved, err = run(&domain.Sale{TotalMDRFee: decimal.RequireFromString("2"), FeeEstimated: true}, "DEBIT_CARD")
+	require.NoError(t, err)
+	assert.Equal(t, "98", saved.TotalNetAmount.String(), "a stored sale keeps its fee when the rates change")
 }

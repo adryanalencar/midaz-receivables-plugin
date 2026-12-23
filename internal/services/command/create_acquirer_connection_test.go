@@ -54,6 +54,7 @@ func TestCreateAcquirerConnectionHandler_Execute(t *testing.T) {
 		handler := NewCreateAcquirerConnectionHandler(repo, factory, encryptor)
 
 		conn, err := handler.Execute(context.Background(), CreateAcquirerConnectionInput{
+			AgreedRates:          testRates,
 			ReceivablesAccountID: "acc_123",
 			Acquirer:             domain.AcquirerSumUp,
 			Credentials: domain.ConnectionCredentials{
@@ -91,6 +92,7 @@ func TestCreateAcquirerConnectionHandler_Execute(t *testing.T) {
 		handler := NewCreateAcquirerConnectionHandler(repo, factory, encryptor)
 
 		_, err := handler.Execute(context.Background(), CreateAcquirerConnectionInput{
+			AgreedRates:          testRates,
 			ReceivablesAccountID: "missing_acc",
 			Acquirer:             domain.AcquirerSumUp,
 			Credentials:          domain.ConnectionCredentials{APIKey: "valid_key"},
@@ -108,6 +110,7 @@ func TestCreateAcquirerConnectionHandler_Execute(t *testing.T) {
 		handler := NewCreateAcquirerConnectionHandler(repo, factory, encryptor)
 
 		_, err := handler.Execute(context.Background(), CreateAcquirerConnectionInput{
+			AgreedRates:          testRates,
 			ReceivablesAccountID: "acc_123",
 			Acquirer:             domain.AcquirerSumUp,
 			Credentials:          domain.ConnectionCredentials{APIKey: "bad_key"},
@@ -139,7 +142,7 @@ func TestCreateAcquirerConnectionHandler_RefusesTheSameAcquirerAccount(t *testin
 			repo.On("CreateAcquirerConnection", mock.Anything, mock.Anything).Return(nil)
 
 			_, err := NewCreateAcquirerConnectionHandler(repo, factory, encryptor).Execute(context.Background(),
-				CreateAcquirerConnectionInput{ReceivablesAccountID: "acc", Acquirer: domain.AcquirerSumUp, Credentials: tc.creds})
+				CreateAcquirerConnectionInput{AgreedRates: testRates, ReceivablesAccountID: "acc", Acquirer: domain.AcquirerSumUp, Credentials: tc.creds})
 			if tc.duplicate {
 				assert.ErrorIs(t, err, ErrDuplicateConnection)
 				repo.AssertNotCalled(t, "CreateAcquirerConnection", mock.Anything, mock.Anything)
@@ -148,4 +151,13 @@ func TestCreateAcquirerConnectionHandler_RefusesTheSameAcquirerAccount(t *testin
 			}
 		})
 	}
+}
+
+func TestCreateAcquirerConnectionHandler_RequiresAgreedRates(t *testing.T) {
+	encryptor, factory := sumupAccepting(t, "key-1")
+	repo := new(MockRepository)
+	_, err := NewCreateAcquirerConnectionHandler(repo, factory, encryptor).Execute(context.Background(),
+		CreateAcquirerConnectionInput{ReceivablesAccountID: "acc", Acquirer: domain.AcquirerSumUp, Credentials: domain.ConnectionCredentials{APIKey: "key-1"}})
+	assert.ErrorIs(t, err, domain.ErrNoAgreedRates)
+	repo.AssertNotCalled(t, "CreateAcquirerConnection", mock.Anything, mock.Anything)
 }

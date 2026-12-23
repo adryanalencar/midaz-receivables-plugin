@@ -174,6 +174,12 @@ func (h *AcquirerWebhookHandler) handleAcquirerWebhook(c *fiber.Ctx, acquirer do
 		event.Sale.ConnectionID = conn.ID
 		event.Sale.ReceivablesAccountID = conn.ReceivablesAccountID
 
+		if err := command.CompleteSale(c.Context(), provider, &creds, event.Sale); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": fmt.Sprintf("failed completing sale: %s", err.Error()),
+			})
+		}
+
 		err := h.ingestSaleHandler.Execute(c.Context(), command.IngestAcquirerSaleInput{
 			OrganizationID: h.cfg.MidazOrganizationID,
 			LedgerID:       h.cfg.MidazLedgerID,

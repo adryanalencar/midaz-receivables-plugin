@@ -36,5 +36,5 @@ func TestReplaceAgreedRates(t *testing.T) {
 	require.Len(t, saved, 1)
 	assert.Equal(t, "2.89", saved[0].Rate.String())
 
-	assert.Equal(t, http.StatusNoContent, put(`{"rates":[]}`), "an empty table clears it")
+	assert.Equal(t, http.StatusBadRequest, put(`{"rates":[]}`), "the table is required")
 }

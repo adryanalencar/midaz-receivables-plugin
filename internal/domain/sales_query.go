@@ -55,6 +55,7 @@ type SaleView struct {
 	SaleDay           string          `json:"saleDay"` // YYYY-MM-DD in Brazil
 	GrossAmount       decimal.Decimal `json:"grossAmount"`
 	FeeAmount         decimal.Decimal `json:"feeAmount"`
+	FeeEstimated      bool            `json:"feeEstimated,omitempty"` // from the agreed rates: the acquirer did not send it
 	NetAmount         decimal.Decimal `json:"netAmount"`
 	InstallmentsCount int             `json:"installmentsCount"`
 	PaymentMethod     string          `json:"paymentMethod"`

@@ -41,6 +41,27 @@ func NewIngestAcquirerSaleHandler(repo domain.IReceivablesRepository, midazClien
 	}
 }
 
+// estimateFee fills in the fee the acquirer did not send, from the agreed rates. A sale already stored keeps
+// its fee: the rates may have changed since, and its transactions may already be in Midaz.
+func (h *IngestAcquirerSaleHandler) estimateFee(ctx context.Context, conn *domain.AcquirerConnection, sale *domain.Sale) error {
+	stored, err := h.repo.FindSaleByNSU(ctx, conn.ID, sale.NSU)
+	if err != nil && !errors.Is(err, domain.ErrSaleNotFound) {
+		return fmt.Errorf("failed looking up sale: %w", err)
+	}
+	if err == nil && stored != nil {
+		sale.SetFee(stored.TotalMDRFee)
+		sale.FeeEstimated = stored.FeeEstimated
+		return nil
+	}
+	fee, err := domain.EstimateFee(conn.AgreedRates, sale)
+	if err != nil {
+		return err
+	}
+	sale.SetFee(fee)
+	sale.FeeEstimated = true
+	return nil
+}
+
 func (h *IngestAcquirerSaleHandler) Execute(ctx context.Context, input IngestAcquirerSaleInput) error {
 	sale := input.Sale
 	if sale == nil {
@@ -79,6 +100,12 @@ func (h *IngestAcquirerSaleHandler) Execute(ctx context.Context, input IngestAcq
 		sale.Installments[i].ConnectionID = conn.ID
 		sale.Installments[i].Acquirer = sale.Acquirer
 		sale.Installments[i].NSU = sale.NSU
+	}
+
+	if sale.FeeMissing {
+		if err := h.estimateFee(ctx, conn, sale); err != nil {
+			return fmt.Errorf("ingest_acquirer_sale: %w", err)
+		}
 	}
 
 	// 2. Persist sale and installments to local database. The upsert returns each installment as

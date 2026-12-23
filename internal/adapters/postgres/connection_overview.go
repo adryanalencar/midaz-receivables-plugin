@@ -43,14 +43,15 @@ func (r *Repository) ListConnectionOverviews(ctx context.Context, companyID stri
 			       COALESCE(jsonb_agg(jsonb_build_object(
 			           'cardBrand', kind.brand, 'paymentMethod', kind.method, 'installmentsCount', kind.installments,
 			           'count', kind.count, 'grossAmount', kind.gross, 'feeAmount', kind.fee
-			       ) ORDER BY kind.brand, kind.method, kind.installments), '[]') AS fees
+			       ) ORDER BY kind.brand, kind.method, kind.installments) FILTER (WHERE NOT kind.estimated), '[]') AS fees
 			FROM (
 				SELECT COALESCE(s.card_brand, '') AS brand, s.payment_method AS method, s.installments_count AS installments,
+				       s.fee_estimated AS estimated,
 				       COUNT(*) AS count, SUM(s.gross_amount) AS gross, SUM(s.total_mdr_fee) AS fee
 				FROM acquirer_sales s
 				WHERE s.connection_id = c.id AND s.sale_date >= NOW() - make_interval(days => $2)
 				  AND NOT EXISTS (SELECT 1 FROM receivables_installments i WHERE i.sale_id = s.id AND i.status = 'CANCELLED')
-				GROUP BY 1, 2, 3
+				GROUP BY 1, 2, 3, 4
 			) kind
 		) recent
 		WHERE $1::uuid IS NULL OR a.company_id = $1::uuid
@@ -94,14 +95,11 @@ func (r *Repository) ListConnectionOverviews(ctx context.Context, companyID stri
 
 // ReplaceAgreedRates stores the whole table of rates agreed with the acquirer.
 func (r *Repository) ReplaceAgreedRates(ctx context.Context, id string, rates []domain.AgreedRate) error {
-	if rates == nil {
-		rates = []domain.AgreedRate{} // null would break the reading
-	}
-	table, err := json.Marshal(rates)
+	table, err := agreedRatesJSON(rates)
 	if err != nil {
-		return fmt.Errorf("repository: failed to serialize agreed rates: %w", err)
+		return err
 	}
-	res, err := r.db.ExecContext(ctx, `UPDATE acquirer_connections SET agreed_rates = $2, updated_at = NOW() WHERE id = $1`, id, string(table))
+	res, err := r.db.ExecContext(ctx, `UPDATE acquirer_connections SET agreed_rates = $2, updated_at = NOW() WHERE id = $1`, id, table)
 	if err != nil {
 		return fmt.Errorf("repository: failed to update agreed rates: %w", err)
 	}
@@ -113,4 +111,15 @@ func (r *Repository) ReplaceAgreedRates(ctx context.Context, id string, rates []
 		return ErrConnectionNotFound
 	}
 	return nil
+}
+
+func agreedRatesJSON(rates []domain.AgreedRate) (string, error) {
+	if rates == nil {
+		return "[]", nil // null would break the reading
+	}
+	table, err := json.Marshal(rates)
+	if err != nil {
+		return "", fmt.Errorf("repository: failed to serialize agreed rates: %w", err)
+	}
+	return string(table), nil
 }

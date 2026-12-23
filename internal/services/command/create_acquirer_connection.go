@@ -30,6 +30,7 @@ type CreateAcquirerConnectionInput struct {
 	WebhookSecret        string                       `json:"webhookSecret,omitempty"`
 	AutoSyncEnabled      bool                         `json:"autoSyncEnabled"`
 	SyncIntervalMinutes  int                          `json:"syncIntervalMinutes"`
+	AgreedRates          []domain.AgreedRate          `json:"agreedRates"`
 	Metadata             map[string]any               `json:"metadata,omitempty"`
 }
 
@@ -54,6 +55,10 @@ func NewCreateAcquirerConnectionHandler(
 func (h *CreateAcquirerConnectionHandler) Execute(ctx context.Context, input CreateAcquirerConnectionInput) (*domain.AcquirerConnection, error) {
 	if strings.TrimSpace(input.ReceivablesAccountID) == "" {
 		return nil, ErrMissingReceivablesAccountID
+	}
+
+	if err := domain.ValidateAgreedRates(input.AgreedRates); err != nil {
+		return nil, fmt.Errorf("create_acquirer_connection: %w", err)
 	}
 
 	// 1. Verify that the parent ReceivablesAccount exists
@@ -111,6 +116,7 @@ func (h *CreateAcquirerConnectionHandler) Execute(ctx context.Context, input Cre
 		Status:               domain.ConnectionStatusActive,
 		AutoSyncEnabled:      input.AutoSyncEnabled,
 		SyncIntervalMinutes:  syncInterval,
+		AgreedRates:          input.AgreedRates,
 		CreatedAt:            now,
 		UpdatedAt:            now,
 	}
