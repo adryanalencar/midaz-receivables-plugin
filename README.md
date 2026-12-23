@@ -40,7 +40,7 @@ flowchart TD
 
 | Method | Route | Purpose |
 | --- | --- | --- |
-| `GET` | `/v1/installments?accountId=&status=&acquirer=&from=&to=&limit=&offset=` | Expected installments across accounts, each with its `receivableCode` |
+| `GET` | `/v1/installments?accountId=&status=&acquirer=&from=&to=&limit=&offset=` | Expected installments across accounts, each with its `receivableCode` and the date, method, brand and installment count of its sale |
 | `POST` | `/v1/internal/settlements` | Requires `Authorization: Bearer <INTERNAL_API_TOKEN>`. Posts the deposit with the receivables as source |
 
 `POST /v1/internal/settlements` body:
