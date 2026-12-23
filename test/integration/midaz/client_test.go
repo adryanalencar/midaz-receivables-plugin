@@ -287,6 +287,51 @@ func TestClient_PostMultiSourceWithSurplusFromExternal(t *testing.T) {
 	l.AssertBalance(t, bank, "147.03", "0")
 }
 
+// The fee booked from the agreed rates is corrected by the deposit: the MDR account ends with the real one.
+func TestClient_SettlementCorrectsEstimatedFees(t *testing.T) {
+	l := NewLedger(t)
+	c := newClient(l)
+	ctx := context.Background()
+	acquirer, recv, mdr, bank := uniq("@acquirer_pagbank"), uniq("@receivables"), uniq("@mdr"), uniq("@bank_itau")
+	for _, alias := range []string{acquirer, recv, mdr, bank} {
+		l.MustAccount(t, alias, "deposit", "")
+	}
+	l.Fund(t, acquirer, "200.00")
+	book := func() {
+		id, err := c.PostTransaction(ctx, l.OrgID, l.LedgerID, &domain.MidazTransactionPayload{
+			Description: "sale", Code: "REC-" + uuid.NewString(), Amount: decimal.NewFromInt(100), FeeAmount: decimal.NewFromInt(3),
+			FeeAccountAlias: mdr, SourceAccountAlias: acquirer, DestinationAccountAlias: recv, Pending: true,
+		})
+		if err != nil {
+			t.Fatalf("PostTransaction: %v", err)
+		}
+		if err := c.CommitTransaction(ctx, l.OrgID, l.LedgerID, id); err != nil {
+			t.Fatalf("CommitTransaction: %v", err)
+		}
+	}
+	settle := func(total string, sources []domain.TransactionSourceLeg, deductions []domain.TransactionDestinationLeg) {
+		t.Helper()
+		sources = append(sources, domain.TransactionSourceLeg{AccountAlias: recv, Amount: decimal.NewFromInt(97), Description: "R"})
+		if _, err := c.PostMultiSourceTransaction(ctx, l.OrgID, l.LedgerID, &domain.MultiSourceTransactionPayload{
+			Description: "settlement", Code: "SETTLE-" + uuid.NewString(), TotalAmount: decimal.RequireFromString(total), AssetCode: "BRL",
+			Sources: sources, DestinationAccountAlias: bank, Deductions: deductions,
+		}); err != nil {
+			t.Fatalf("PostMultiSourceTransaction: %v", err)
+		}
+	}
+
+	book() // charged 1.90 instead of 3.00: the deposit brings 98.10
+	settle("98.10", []domain.TransactionSourceLeg{{AccountAlias: mdr, Amount: decimal.RequireFromString("1.10"), Description: "Fees below the agreed rates"}}, nil)
+	l.AssertBalance(t, mdr, "1.9", "0")
+	l.AssertBalance(t, bank, "98.1", "0")
+
+	book() // charged 3.60: the deposit brings 96.40
+	settle("97", nil, []domain.TransactionDestinationLeg{{AccountAlias: mdr, Amount: decimal.RequireFromString("0.60"), Description: "Fees above the agreed rates"}})
+	l.AssertBalance(t, mdr, "5.5", "0")
+	l.AssertBalance(t, bank, "194.5", "0")
+	l.AssertBalance(t, recv, "0", "0")
+}
+
 // Ownership is checked on the metadata, which Midaz omits from GET /accounts/alias/{alias}.
 func TestClient_FindAccountBringsMetadata(t *testing.T) {
 	l := NewLedger(t)
