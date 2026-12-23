@@ -167,7 +167,8 @@ func (h *SyncAcquirerSalesHandler) syncConnection(ctx context.Context, conn *dom
 			EndDate:   slice.End,
 			Limit:     h.pageSize(),
 		})
-		if err != nil {
+		notReady := errors.Is(err, domain.ErrSalesNotReady)
+		if err != nil && !notReady {
 			return fail(fmt.Errorf("sync_acquirer_sales: fetching %s sales for %s..%s: %w",
 				conn.AcquirerType, slice.Start.Format(time.RFC3339), slice.End.Format(time.RFC3339), err))
 		}
@@ -196,6 +197,9 @@ func (h *SyncAcquirerSalesHandler) syncConnection(ctx context.Context, conn *dom
 				result.Failed[len(result.Failed)-sliceFailures].NSU, result.Failed[len(result.Failed)-sliceFailures].Error))
 		}
 
+		if notReady {
+			break // the watermark stays before this slice, so the next run asks for it again
+		}
 		syncedUntil := slice.End
 		result.SyncedUntil = &syncedUntil
 		h.recordState(ctx, conn, result)

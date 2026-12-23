@@ -23,6 +23,7 @@ var (
 
 type Adapter struct {
 	baseURL    string
+	ediURL     string
 	httpClient *http.Client
 }
 
@@ -35,8 +36,15 @@ func NewAdapter(baseURL string, httpClient *http.Client) *Adapter {
 	}
 	return &Adapter{
 		baseURL:    baseURL,
+		ediURL:     defaultEDIURL,
 		httpClient: httpClient,
 	}
+}
+
+// WithEDIURL changes where the EDI statement is read from (tests).
+func (a *Adapter) WithEDIURL(url string) *Adapter {
+	a.ediURL = url
+	return a
 }
 
 func (a *Adapter) Type() domain.AcquirerType {
@@ -55,6 +63,11 @@ func (a *Adapter) ValidateCredentials(ctx context.Context, creds *domain.Connect
 	token := a.getToken(creds)
 	if token == "" {
 		return ErrMissingToken
+	}
+	if usesEDI(creds) {
+		yesterday := time.Now().In(brazil).AddDate(0, 0, -1).Format(time.DateOnly)
+		_, _, err := a.fetchEDIPage(ctx, creds, yesterday, 1, 1)
+		return err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.baseURL+"/charges?limit=1", nil)
@@ -81,11 +94,15 @@ func (a *Adapter) ValidateCredentials(ctx context.Context, creds *domain.Connect
 	return nil
 }
 
-// FetchSales retrieves settled and authorized charges from PagBank.
+// FetchSales retrieves the sales of the EDI statement or, for an account token, the settled and authorized
+// charges, which have no fee.
 func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCredentials, filter domain.SalesFilter) ([]domain.Sale, error) {
 	token := a.getToken(creds)
 	if token == "" {
 		return nil, ErrMissingToken
+	}
+	if usesEDI(creds) {
+		return a.fetchEDISales(ctx, creds, filter)
 	}
 
 	limit := filter.Limit

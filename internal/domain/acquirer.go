@@ -15,6 +15,10 @@ import (
 // it to HTTP 401 and never process the payload.
 var ErrWebhookUnauthorized = errors.New("webhook: missing or invalid signature")
 
+// ErrSalesNotReady is returned by an adapter, along with the sales it could read, when the acquirer has not
+// closed part of the period yet. It is not a failure: the rest has to be asked for later.
+var ErrSalesNotReady = errors.New("acquirer: sales of the period are not ready yet")
+
 type AcquirerType string
 
 const (

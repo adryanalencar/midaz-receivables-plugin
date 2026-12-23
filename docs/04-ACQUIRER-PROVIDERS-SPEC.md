@@ -90,6 +90,17 @@ Stored in `acquirer_connections.credentials_encrypted`:
 }
 ```
 
+With `merchant_code` (the establishment number) the `token` is the one of the **EDI statement**, and sales are read from it
+instead of the charges. The account token gives no fee, so its sales use the agreed rates. A connection cannot change from
+one to the other: they identify the same sale differently.
+
+EDI: `GET https://edi.api.pagbank.com.br/movement/v3.00/transactional/{date}?pageNumber=1&pageSize=1000`, Basic auth, one day
+per request, available from the next day on (header `VALIDADO: TRUE`). There is one line per payment of a sale, grouped by
+`codigo_transacao`; the fee is `valor_total_transacao - taxa_parcela_comprador - valor_liquido_transacao`. The NSU is
+`<nsu>-<first 8 characters of codigo_transacao>`, because machines repeat it. Only sales (`tipo_evento` 1) are read:
+cancellations and chargebacks are not handled yet, and a split sale is refused. Written from the
+[documentation](https://developer.pagbank.com.br/docs/cenarios-de-teste); there is no sandbox.
+
 ### 3.2. Webhook Routing
 * **Endpoint:** `POST /v1/webhooks/pagbank/:connection_id`
 * Authenticated using PagBank notification tokens.

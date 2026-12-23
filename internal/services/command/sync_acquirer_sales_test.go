@@ -311,3 +311,30 @@ func TestSyncAcquirerSales_RequiresAgreedRates(t *testing.T) {
 	assert.ErrorIs(t, err, domain.ErrNoAgreedRates)
 	assert.Empty(t, provider.calls)
 }
+
+// The acquirer has not closed the last day: what it has is booked, and the watermark waits for the rest.
+func TestSyncAcquirerSales_StopsAtADayNotReady(t *testing.T) {
+	enc := testEncryptor(t)
+	now := time.Now().UTC()
+	synced := now.Add(-24 * time.Hour)
+	conn := &domain.AcquirerConnection{
+		ID: "conn-1", AcquirerType: domain.AcquirerPagBank, Status: domain.ConnectionStatusActive, LastSyncAt: &synced,
+		CredentialsEncrypted: encryptedCreds(t, enc, domain.ConnectionCredentials{Token: "k"}), AgreedRates: testRates,
+	}
+	provider := &fakeProvider{acquirer: domain.AcquirerPagBank, sales: func(int, domain.SalesFilter) ([]domain.Sale, error) {
+		return []domain.Sale{oneInstallmentSale("A")}, domain.ErrSalesNotReady
+	}}
+	factory := providers.NewFactory()
+	factory.Register(provider)
+	repo := new(MockRepository)
+	repo.On("FindAcquirerConnectionByID", mock.Anything, "conn-1").Return(conn, nil)
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, mock.Anything, "A", 1).Return(nil, domain.ErrInstallmentNotFound)
+	repo.On("UpdateConnectionSyncState", mock.Anything, "conn-1", SyncStatusSuccess, (*string)(nil), synced).Return(nil).Once()
+
+	ingestor := &fakeIngestor{}
+	_, err := NewSyncAcquirerSalesHandler(repo, factory, enc, ingestor, syncTestConfig()).Execute(context.Background(), "conn-1")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"A"}, ingestor.ingested)
+	assert.Len(t, provider.calls, 1)
+	repo.AssertExpectations(t)
+}
