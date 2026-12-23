@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"time"
 )
 
@@ -39,6 +40,31 @@ type ConnectionCredentials struct {
 	Token                string         `json:"token,omitempty"`
 	WebhookSecret        string         `json:"webhook_secret,omitempty"`
 	AdditionalProperties map[string]any `json:"additional_properties,omitempty"`
+}
+
+// SameAccount tells whether both credentials open the same account at the acquirer.
+func (c *ConnectionCredentials) SameAccount(other *ConnectionCredentials) bool {
+	same := func(a, b string) bool { return a != "" && a == b }
+	return same(c.MerchantCode, other.MerchantCode) || same(c.secret(), other.secret())
+}
+
+// secret returns the key sent to the acquirer. The adapters accept it in any of these fields.
+func (c *ConnectionCredentials) secret() string {
+	return cmp.Or(c.Token, c.APIKey, c.ClientSecret)
+}
+
+// WithSecret returns a copy that uses another key and keeps everything else, such as the merchant
+// code and the webhook secret.
+func (c ConnectionCredentials) WithSecret(secret string) ConnectionCredentials {
+	switch {
+	case c.Token != "":
+		c.Token = secret
+	case c.APIKey != "":
+		c.APIKey = secret
+	default:
+		c.ClientSecret = secret
+	}
+	return c
 }
 
 // IsActive returns whether the acquirer connection is operational.

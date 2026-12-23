@@ -60,6 +60,13 @@ func (m *MockRepo) UpdateConnectionSyncState(ctx context.Context, id string, syn
 func (m *MockRepo) UpdateConnectionStatus(ctx context.Context, id string, status domain.ConnectionStatus) error {
 	return nil
 }
+func (m *MockRepo) ListConnectionOverviews(ctx context.Context, companyID string) ([]domain.ConnectionOverview, error) {
+	args := m.Called(ctx, companyID)
+	return args.Get(0).([]domain.ConnectionOverview), args.Error(1)
+}
+func (m *MockRepo) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string) error {
+	return nil
+}
 func (m *MockRepo) SaveSaleWithInstallments(ctx context.Context, sale *domain.Sale) error {
 	return nil
 }

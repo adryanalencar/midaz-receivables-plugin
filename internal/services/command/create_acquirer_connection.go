@@ -17,17 +17,20 @@ import (
 var (
 	ErrMissingReceivablesAccountID = errors.New("create_acquirer_connection: receivables_account_id is required")
 	ErrUnsupportedAcquirerType     = errors.New("create_acquirer_connection: acquirer type is not supported")
+	// ErrDuplicateConnection protects the ledger: the same acquirer account connected twice would have
+	// every sale posted twice.
+	ErrDuplicateConnection = errors.New("acquirer account is already connected")
 )
 
 type CreateAcquirerConnectionInput struct {
-	ReceivablesAccountID string                      `json:"receivablesAccountId"`
-	Acquirer             domain.AcquirerType         `json:"acquirer"`
-	DisplayName          string                      `json:"displayName"`
+	ReceivablesAccountID string                       `json:"receivablesAccountId"`
+	Acquirer             domain.AcquirerType          `json:"acquirer"`
+	DisplayName          string                       `json:"displayName"`
 	Credentials          domain.ConnectionCredentials `json:"credentials"`
-	WebhookSecret        string                      `json:"webhookSecret,omitempty"`
-	AutoSyncEnabled      bool                        `json:"autoSyncEnabled"`
-	SyncIntervalMinutes  int                         `json:"syncIntervalMinutes"`
-	Metadata             map[string]any              `json:"metadata,omitempty"`
+	WebhookSecret        string                       `json:"webhookSecret,omitempty"`
+	AutoSyncEnabled      bool                         `json:"autoSyncEnabled"`
+	SyncIntervalMinutes  int                          `json:"syncIntervalMinutes"`
+	Metadata             map[string]any               `json:"metadata,omitempty"`
 }
 
 type CreateAcquirerConnectionHandler struct {
@@ -73,6 +76,10 @@ func (h *CreateAcquirerConnectionHandler) Execute(ctx context.Context, input Cre
 		return nil, fmt.Errorf("create_acquirer_connection: credential validation failed: %w", err)
 	}
 
+	if err := h.refuseDuplicate(ctx, input); err != nil {
+		return nil, err
+	}
+
 	// 4. Encrypt credentials at rest using AES-256-GCM AEAD
 	credBytes, err := json.Marshal(input.Credentials)
 	if err != nil {
@@ -113,4 +120,24 @@ func (h *CreateAcquirerConnectionHandler) Execute(ctx context.Context, input Cre
 	}
 
 	return conn, nil
+}
+
+func (h *CreateAcquirerConnectionHandler) refuseDuplicate(ctx context.Context, input CreateAcquirerConnectionInput) error {
+	connections, err := h.repo.ListConnectionsByAccountID(ctx, input.ReceivablesAccountID)
+	if err != nil {
+		return fmt.Errorf("create_acquirer_connection: failed listing connections: %w", err)
+	}
+	for i := range connections {
+		if connections[i].AcquirerType != input.Acquirer {
+			continue
+		}
+		stored, err := decryptConnectionCredentials(h.encryptor, &connections[i])
+		if err != nil {
+			return fmt.Errorf("create_acquirer_connection: %w", err)
+		}
+		if stored.SameAccount(&input.Credentials) {
+			return fmt.Errorf("create_acquirer_connection: %w", ErrDuplicateConnection)
+		}
+	}
+	return nil
 }

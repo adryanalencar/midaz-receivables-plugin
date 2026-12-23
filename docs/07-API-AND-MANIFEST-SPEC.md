@@ -12,6 +12,8 @@
 | `GET` | `/v1/accounts/receivables/:id` | Retrieves receivables account details | Bearer / API Key |
 | `POST` | `/v1/accounts/receivables/:id/connections` | Links an acquirer connection (credentials) to account | Bearer / API Key |
 | `GET` | `/v1/accounts/receivables/:id/connections` | Lists all acquirer connections bound to account | Bearer / API Key |
+| `GET` | `/v1/connections` | Lists the connections with open receivables and the fee of the last 30 days | Bearer / API Key |
+| `PUT` | `/v1/connections/:id/secret` | Replaces the acquirer key, after checking it with the acquirer | Bearer / API Key |
 | `POST` | `/v1/connections/:id/sync` | Manually triggers sync for a specific connection | Bearer / API Key |
 | `GET` | `/v1/accounts/receivables/:id/calendar` | Retrieves future receivables calendar and settlements | Bearer / API Key |
 | `POST` | `/v1/webhooks/sumup/:connection_id` | Inbound webhook for SumUp events (HMAC signed) | Webhook Signature |

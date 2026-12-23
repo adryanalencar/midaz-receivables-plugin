@@ -41,6 +41,8 @@ func TestCreateAcquirerConnectionHandler_Execute(t *testing.T) {
 		repo.On("FindReceivablesAccountByID", mock.Anything, "acc_123").
 			Return(&domain.ReceivablesAccount{ID: "acc_123", AccountAlias: "@merchant_receivables"}, nil)
 
+		repo.On("ListConnectionsByAccountID", mock.Anything, "acc_123").Return([]domain.AcquirerConnection{}, nil)
+
 		var savedConn *domain.AcquirerConnection
 		repo.On("CreateAcquirerConnection", mock.Anything, mock.MatchedBy(func(conn *domain.AcquirerConnection) bool {
 			savedConn = conn
@@ -114,4 +116,36 @@ func TestCreateAcquirerConnectionHandler_Execute(t *testing.T) {
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "credential validation failed")
 	})
+}
+
+// The same acquirer account connected twice would post every sale twice.
+func TestCreateAcquirerConnectionHandler_RefusesTheSameAcquirerAccount(t *testing.T) {
+	encryptor, factory := sumupAccepting(t, "key-1", "key-2")
+	stored := storedConnection(t, encryptor, domain.ConnectionCredentials{APIKey: "key-1", MerchantCode: "M1"})
+
+	for name, tc := range map[string]struct {
+		creds     domain.ConnectionCredentials
+		duplicate bool
+	}{
+		"same key":               {domain.ConnectionCredentials{APIKey: "key-1"}, true},
+		"same key, other field":  {domain.ConnectionCredentials{APIKey: "key-1", MerchantCode: "M2"}, true},
+		"same merchant, new key": {domain.ConnectionCredentials{APIKey: "key-2", MerchantCode: "M1"}, true},
+		"another account":        {domain.ConnectionCredentials{APIKey: "key-2"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := new(MockRepository)
+			repo.On("FindReceivablesAccountByID", mock.Anything, "acc").Return(&domain.ReceivablesAccount{ID: "acc"}, nil)
+			repo.On("ListConnectionsByAccountID", mock.Anything, "acc").Return([]domain.AcquirerConnection{stored}, nil)
+			repo.On("CreateAcquirerConnection", mock.Anything, mock.Anything).Return(nil)
+
+			_, err := NewCreateAcquirerConnectionHandler(repo, factory, encryptor).Execute(context.Background(),
+				CreateAcquirerConnectionInput{ReceivablesAccountID: "acc", Acquirer: domain.AcquirerSumUp, Credentials: tc.creds})
+			if tc.duplicate {
+				assert.ErrorIs(t, err, ErrDuplicateConnection)
+				repo.AssertNotCalled(t, "CreateAcquirerConnection", mock.Anything, mock.Anything)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
 }

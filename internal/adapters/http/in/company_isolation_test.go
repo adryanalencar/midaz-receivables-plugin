@@ -87,6 +87,7 @@ func TestCompanyIsolation_ResourceRoutes(t *testing.T) {
 		{"GET", "/v1/accounts/receivables/%s/connections", false, http.StatusOK},
 		{"GET", "/v1/accounts/receivables/%s/calendar", false, http.StatusOK},
 		{"POST", "/v1/connections/%s/sync", true, http.StatusServiceUnavailable},
+		{"PUT", "/v1/connections/%s/secret", true, http.StatusServiceUnavailable},
 		{"POST", "/v1/connections/%s/edi", true, http.StatusServiceUnavailable},
 		{"POST", "/v1/connections/%s/sales/NSU1/cancel", true, http.StatusServiceUnavailable},
 		{"POST", "/v1/connections/%s/sales/NSU1/chargeback", true, http.StatusServiceUnavailable},
@@ -114,6 +115,15 @@ func TestCompanyIsolation_ResourceRoutes(t *testing.T) {
 			assert.Equal(t, http.StatusUnauthorized, status, "no token")
 		})
 	}
+
+	t.Run("connection list is limited to the company", func(t *testing.T) {
+		repo.On("ListConnectionOverviews", mock.Anything, companyA).Return([]domain.ConnectionOverview{{}}, nil)
+		repo.On("ListConnectionOverviews", mock.Anything, "").Return([]domain.ConnectionOverview{{}, {}}, nil)
+		_, body := call(t, app, "GET", "/v1/connections", testGatewayToken, companyA)
+		assert.Contains(t, body, `"count":1`)
+		_, body = call(t, app, "GET", "/v1/connections", "s3cret", companyA)
+		assert.Contains(t, body, `"count":2`)
+	})
 
 	t.Run("cannot create a connection in another company's account", func(t *testing.T) {
 		status, _ := call(t, app, "POST", "/v1/accounts/receivables/"+accountB+"/connections", testGatewayToken, companyA)

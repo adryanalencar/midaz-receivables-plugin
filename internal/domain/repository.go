@@ -30,9 +30,13 @@ type IReceivablesRepository interface {
 	CreateAcquirerConnection(ctx context.Context, conn *AcquirerConnection) error
 	FindAcquirerConnectionByID(ctx context.Context, id string) (*AcquirerConnection, error)
 	ListConnectionsByAccountID(ctx context.Context, accountID string) ([]AcquirerConnection, error)
+	// ListConnectionOverviews lists the connections of a company, or every connection when companyID is empty.
+	ListConnectionOverviews(ctx context.Context, companyID string) ([]ConnectionOverview, error)
 	ListActiveConnectionsForSync(ctx context.Context) ([]AcquirerConnection, error)
 	UpdateConnectionSyncState(ctx context.Context, id string, syncStatus string, syncError *string, lastSyncAt time.Time) error
 	UpdateConnectionStatus(ctx context.Context, id string, status ConnectionStatus) error
+	// UpdateConnectionCredentials replaces the encrypted credentials and makes the connection ACTIVE.
+	UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string) error
 
 	// Sales & Installments operations
 	SaveSaleWithInstallments(ctx context.Context, sale *Sale) error
