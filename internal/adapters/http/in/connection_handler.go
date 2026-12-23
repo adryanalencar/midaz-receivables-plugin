@@ -69,7 +69,7 @@ func (h *ConnectionHandler) CreateConnection(c *fiber.Ctx) error {
 	input.ReceivablesAccountID = accountID
 
 	conn, err := h.createConnHandler.Execute(c.Context(), input)
-	if errors.Is(err, command.ErrDuplicateConnection) {
+	if errors.Is(err, command.ErrDuplicateConnection) || errors.Is(err, command.ErrDisconnectedConnection) {
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 	}
 	if err != nil {
@@ -98,9 +98,7 @@ func (h *ConnectionHandler) ListOverviews(c *fiber.Ctx) error {
 // ReplaceSecret swaps the key of a connection, for when the acquirer revoked or expired it.
 func (h *ConnectionHandler) ReplaceSecret(c *fiber.Ctx) error {
 	if h.replaceSecretHandler == nil {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
-			"error": "credentials cannot be changed (database or credentials encryptor not configured)",
-		})
+		return credentialsUnavailable(c)
 	}
 
 	var input struct {
@@ -110,7 +108,24 @@ func (h *ConnectionHandler) ReplaceSecret(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body JSON"})
 	}
 
-	err := h.replaceSecretHandler.Execute(c.Context(), c.Params("id"), input.Secret)
+	return credentialsChanged(c, h.replaceSecretHandler.Execute(c.Context(), c.Params("id"), input.Secret))
+}
+
+// Disconnect stops reading an acquirer and erases its key. The sales already booked stay.
+func (h *ConnectionHandler) Disconnect(c *fiber.Ctx) error {
+	if h.replaceSecretHandler == nil {
+		return credentialsUnavailable(c)
+	}
+	return credentialsChanged(c, h.replaceSecretHandler.Disconnect(c.Context(), c.Params("id")))
+}
+
+func credentialsUnavailable(c *fiber.Ctx) error {
+	return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+		"error": "credentials cannot be changed (database or credentials encryptor not configured)",
+	})
+}
+
+func credentialsChanged(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, domain.ErrConnectionNotFound):
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})

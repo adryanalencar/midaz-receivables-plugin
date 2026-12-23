@@ -36,8 +36,8 @@ type IReceivablesRepository interface {
 	ListActiveConnectionsForSync(ctx context.Context) ([]AcquirerConnection, error)
 	UpdateConnectionSyncState(ctx context.Context, id string, syncStatus string, syncError *string, lastSyncAt time.Time) error
 	UpdateConnectionStatus(ctx context.Context, id string, status ConnectionStatus) error
-	// UpdateConnectionCredentials replaces the encrypted credentials and makes the connection ACTIVE.
-	UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string) error
+	// UpdateConnectionCredentials replaces the encrypted credentials and the status that goes with them.
+	UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string, status ConnectionStatus) error
 	// ReplaceAgreedRates stores the whole table of rates agreed with the acquirer.
 	ReplaceAgreedRates(ctx context.Context, id string, rates []AgreedRate) error
 

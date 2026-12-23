@@ -161,3 +161,26 @@ func TestCreateAcquirerConnectionHandler_RequiresAgreedRates(t *testing.T) {
 	assert.ErrorIs(t, err, domain.ErrNoAgreedRates)
 	repo.AssertNotCalled(t, "CreateAcquirerConnection", mock.Anything, mock.Anything)
 }
+
+// The erased key cannot tell which account it opened, so the person has to.
+func TestCreateAcquirerConnectionHandler_AfterADisconnection(t *testing.T) {
+	encryptor, factory := sumupAccepting(t, "new-key")
+	stored := storedConnection(t, encryptor, domain.ConnectionCredentials{WebhookSecret: "hook"})
+	stored.Status = domain.ConnectionStatusInactive
+	repo := new(MockRepository)
+	repo.On("FindReceivablesAccountByID", mock.Anything, "acc").Return(&domain.ReceivablesAccount{ID: "acc"}, nil)
+	repo.On("ListConnectionsByAccountID", mock.Anything, "acc").Return([]domain.AcquirerConnection{stored}, nil)
+	repo.On("CreateAcquirerConnection", mock.Anything, mock.Anything).Return(nil)
+	handler := NewCreateAcquirerConnectionHandler(repo, factory, encryptor)
+	input := CreateAcquirerConnectionInput{
+		AgreedRates: testRates, ReceivablesAccountID: "acc", Acquirer: domain.AcquirerSumUp, Credentials: domain.ConnectionCredentials{APIKey: "new-key"},
+	}
+
+	_, err := handler.Execute(context.Background(), input)
+	assert.ErrorIs(t, err, ErrDisconnectedConnection)
+	repo.AssertNotCalled(t, "CreateAcquirerConnection", mock.Anything, mock.Anything)
+
+	input.AnotherAccount = true
+	_, err = handler.Execute(context.Background(), input)
+	assert.NoError(t, err)
+}

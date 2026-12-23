@@ -20,6 +20,9 @@ var (
 	// ErrDuplicateConnection protects the ledger: the same acquirer account connected twice would have
 	// every sale posted twice.
 	ErrDuplicateConnection = errors.New("acquirer account is already connected")
+	// ErrDisconnectedConnection: the new key may open an account that was disconnected, which the erased
+	// key can no longer tell. That one has to be reconnected, or its sales would be posted twice.
+	ErrDisconnectedConnection = errors.New("this acquirer has a disconnected connection: reconnect it, or send anotherAccount for a different account")
 )
 
 type CreateAcquirerConnectionInput struct {
@@ -32,6 +35,7 @@ type CreateAcquirerConnectionInput struct {
 	SyncIntervalMinutes  int                          `json:"syncIntervalMinutes"`
 	AgreedRates          []domain.AgreedRate          `json:"agreedRates"`
 	Metadata             map[string]any               `json:"metadata,omitempty"`
+	AnotherAccount       bool                         `json:"anotherAccount,omitempty"` // see ErrDisconnectedConnection
 }
 
 type CreateAcquirerConnectionHandler struct {
@@ -143,6 +147,9 @@ func (h *CreateAcquirerConnectionHandler) refuseDuplicate(ctx context.Context, i
 		}
 		if stored.SameAccount(&input.Credentials) {
 			return fmt.Errorf("create_acquirer_connection: %w", ErrDuplicateConnection)
+		}
+		if connections[i].Status == domain.ConnectionStatusInactive && !input.AnotherAccount {
+			return fmt.Errorf("create_acquirer_connection: %w", ErrDisconnectedConnection)
 		}
 	}
 	return nil
