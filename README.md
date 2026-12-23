@@ -134,6 +134,8 @@ Every other `/v1` route needs one of two callers. There is no CORS: browsers onl
 
 `company_id` is stored on the receivables account and, in Midaz, in the `arcv_company_id` metadata. When a company creates a receivables account, the mother account and the default checking account must carry its `arcv_company_id`. Accounts created before companies existed have no `company_id` and are invisible through the gateway until they are linked.
 
+`GET /v1/internal/sales/changes?since=&afterId=&limit=` lists the sales of every company that changed after a position, for services that keep their own copy (`arcv-finance`). Send the `updatedAt` and `id` of the last sale received to get the next page.
+
 The NSU is only unique inside an acquirer connection, so every transaction code (and its Midaz idempotency key) ends with `@<connection id>`. Codes issued without it are still accepted by `/v1/internal/settlements` when they match a single connection.
 
 ---

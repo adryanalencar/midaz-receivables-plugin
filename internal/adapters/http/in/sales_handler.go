@@ -23,6 +23,7 @@ func NewSalesHandler(repo domain.SalesQueryRepository) *SalesHandler {
 
 // RegisterSalesRoutes adds the routes to the app.
 func RegisterSalesRoutes(app *fiber.App, h *SalesHandler) {
+	app.Get("/v1/internal/sales/changes", h.ready, h.ListSaleChanges) // the router guards /v1/internal
 	app.Get("/v1/agenda", h.ready, h.ListAgenda)
 	app.Get("/v1/sales", h.ready, h.ListSales)
 	app.Get("/v1/sales/:id", h.ready, h.GetSale)
@@ -98,6 +99,28 @@ func (h *SalesHandler) ListSales(c *fiber.Ctx) error {
 		return queryError(c, err)
 	}
 	return c.JSON(fiber.Map{"items": items, "count": len(items), "total": totals.Count, "totals": totals})
+}
+
+// ListSaleChanges returns the sales of every company that changed after a position, oldest change first.
+// Query params: since (RFC 3339) and afterId, both from the last sale received; limit.
+func (h *SalesHandler) ListSaleChanges(c *fiber.Ctx) error {
+	var cursor domain.SaleChangeCursor
+	if raw := c.Query("since"); raw != "" {
+		since, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			return badRequest(c, "since must be an RFC 3339 time")
+		}
+		cursor.Since = since
+	}
+	var ok bool
+	if cursor.AfterID, ok = queryUUID(c, "afterId"); !ok {
+		return badRequest(c, "afterId must be a UUID")
+	}
+	items, err := h.repo.ListSaleChanges(c.Context(), cursor, c.QueryInt("limit"))
+	if err != nil {
+		return queryError(c, err)
+	}
+	return c.JSON(fiber.Map{"items": items, "count": len(items)})
 }
 
 // GetSale returns a sale with its installments.

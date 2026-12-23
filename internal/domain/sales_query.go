@@ -71,6 +71,19 @@ type SaleDetail struct {
 	Installments []Installment `json:"installments"`
 }
 
+// SaleChange is a sale as it is now, for a service that keeps its own copy.
+type SaleChange struct {
+	SaleView
+	CompanyID string    `json:"companyId,omitempty"` // empty while the receivables account has no company
+	UpdatedAt time.Time `json:"updatedAt"`           // last change of the sale, its installments or its account
+}
+
+// SaleChangeCursor is the position after which changes are read: those of the last sale received.
+type SaleChangeCursor struct {
+	Since   time.Time
+	AfterID string // Optional: without it, sales changed exactly at Since are included
+}
+
 // SalesTotals covers every sale of the filter, not only the page. Reversed sales (cancelled or charged
 // back, even in part) are left out of the amounts and counted apart.
 type SalesTotals struct {
@@ -101,6 +114,8 @@ type SalesQueryRepository interface {
 	ListAgenda(ctx context.Context, companyID, connectionID string) ([]AgendaEntry, error)
 	// ListSales returns one page of sales, newest first, and the totals of the filter.
 	ListSales(ctx context.Context, filter SaleListFilter) ([]SaleView, *SalesTotals, error)
+	// ListSaleChanges returns sales of every company, the ones that changed first first.
+	ListSaleChanges(ctx context.Context, cursor SaleChangeCursor, limit int) ([]SaleChange, error)
 	// GetSale returns ErrSaleNotFound when the sale is not of the company.
 	GetSale(ctx context.Context, companyID, id string) (*SaleDetail, error)
 }

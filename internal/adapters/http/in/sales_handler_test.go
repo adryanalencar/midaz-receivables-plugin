@@ -16,6 +16,12 @@ const saleA = "aaaaaaaa-0000-4000-8000-000000000009"
 type salesRepoStub struct {
 	company string
 	filter  domain.SaleListFilter
+	cursor  domain.SaleChangeCursor
+}
+
+func (s *salesRepoStub) ListSaleChanges(_ context.Context, cursor domain.SaleChangeCursor, _ int) ([]domain.SaleChange, error) {
+	s.cursor = cursor
+	return []domain.SaleChange{{SaleView: domain.SaleView{ID: saleA}, CompanyID: companyA}}, nil
 }
 
 func (s *salesRepoStub) ListAgenda(_ context.Context, companyID, connectionID string) ([]domain.AgendaEntry, error) {
@@ -78,6 +84,27 @@ func TestListSalesFilters(t *testing.T) {
 
 	for _, q := range []string{"connectionId=x", "status=PAID", "from=01/12/2026", "limit=-1", "offset=abc"} {
 		status, _ := call(t, app, http.MethodGet, "/v1/sales?"+q, testGatewayToken, companyA)
+		assert.Equal(t, fiber.StatusBadRequest, status, q)
+	}
+}
+
+func TestSaleChangesAreOnlyForInternalServices(t *testing.T) {
+	repo := &salesRepoStub{}
+	app := salesApp(repo)
+	const path = "/v1/internal/sales/changes"
+	for _, token := range []string{"", testGatewayToken} {
+		status, _ := call(t, app, http.MethodGet, path, token, companyA)
+		assert.Equal(t, fiber.StatusUnauthorized, status)
+	}
+
+	status, body := call(t, app, http.MethodGet, path+"?since=2026-12-23T10:00:00.123456Z&afterId="+saleA, "s3cret", "")
+	assert.Equal(t, fiber.StatusOK, status)
+	assert.Contains(t, body, `"companyId":"`+companyA+`"`)
+	assert.Equal(t, 123456000, repo.cursor.Since.Nanosecond())
+	assert.Equal(t, saleA, repo.cursor.AfterID)
+
+	for _, q := range []string{"since=yesterday", "afterId=1"} {
+		status, _ := call(t, app, http.MethodGet, path+"?"+q, "s3cret", "")
 		assert.Equal(t, fiber.StatusBadRequest, status, q)
 	}
 }

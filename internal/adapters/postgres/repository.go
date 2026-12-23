@@ -422,7 +422,8 @@ func (r *Repository) SaveSaleWithInstallments(ctx context.Context, sale *domain.
 			fee_estimated = EXCLUDED.fee_estimated,
 			gross_amount = EXCLUDED.gross_amount,
 			total_mdr_fee = EXCLUDED.total_mdr_fee,
-			total_net_amount = EXCLUDED.total_net_amount
+			total_net_amount = EXCLUDED.total_net_amount,
+			updated_at = NOW()
 		RETURNING id
 	`
 
