@@ -4,19 +4,29 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/bootstrap"
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
 const (
+	// externalAliasPrefix marks the external accounts Midaz creates per asset (@external/BRL).
+	externalAliasPrefix = "@external/"
+	// transactionStatusApproved is the Midaz status of a committed / posted transaction.
+	transactionStatusApproved = "APPROVED"
+	transactionStatusPending  = "PENDING"
+	// statusSettleTimeout bounds how long a repeated commit waits for Midaz to publish the status.
+	statusSettleTimeout = 10 * time.Second
 	// headerIdempotencyKey is read by Midaz (lib-commons constants.IdempotencyKey) on transaction creation.
 	headerIdempotencyKey = "X-Idempotency"
 	// headerIdempotencyTTL sets, in seconds, how long Midaz keeps the key in Redis.
@@ -55,35 +65,68 @@ func (c *MidazClient) EnsureAcquirerInternalAccount(ctx context.Context, organiz
 	}
 
 	name := fmt.Sprintf("%s Acquirer Liquidity Account", acquirer)
-	return c.CreateAccount(ctx, organizationID, ledgerID, alias, name, "deposit", nil)
+	if _, err := c.CreateAccount(ctx, organizationID, ledgerID, alias, name, "deposit", nil); err != nil {
+		return "", err
+	}
+
+	// Callers use the alias in transactions; CreateAccount returns the account id.
+	return alias, nil
 }
 
 // CheckAccountExists verifies whether an account alias is registered in Midaz.
 func (c *MidazClient) CheckAccountExists(ctx context.Context, organizationID, ledgerID, alias string) (bool, error) {
-	url := fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/accounts?alias=%s",
-		c.cfg.MidazOnboardingURL, organizationID, ledgerID, alias)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	status, _, body, err := c.getAccountByAlias(ctx, organizationID, ledgerID, alias)
 	if err != nil {
-		return false, fmt.Errorf("midaz: failed creating check account request: %w", err)
+		return false, fmt.Errorf("midaz: check account request failed: %w", err)
+	}
+
+	switch status {
+	case http.StatusOK:
+		return true, nil
+	case http.StatusNotFound:
+		return false, nil
+	}
+
+	return false, fmt.Errorf("midaz: unexpected check account status HTTP %d: %s", status, string(body))
+}
+
+// getAccountByAlias looks an account up by alias and returns the HTTP status and, on 200, its id.
+//
+// GET /accounts?alias= must NOT be used: Midaz v3.4.8 ignores that filter and answers 200 with
+// every account. The real lookup is GET /accounts/alias/{alias} (404 when missing). External
+// accounts (@external/<ASSET>) are not reachable by alias and have their own route,
+// GET /accounts/external/{asset}.
+func (c *MidazClient) getAccountByAlias(ctx context.Context, organizationID, ledgerID, alias string) (int, string, []byte, error) {
+	base := fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/accounts", c.cfg.MidazOnboardingURL, organizationID, ledgerID)
+
+	var endpoint string
+	if asset, ok := strings.CutPrefix(alias, externalAliasPrefix); ok {
+		endpoint = base + "/external/" + url.PathEscape(asset)
+	} else {
+		endpoint = base + "/alias/" + url.PathEscape(alias)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return 0, "", nil, err
 	}
 	c.setHeaders(req)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return false, fmt.Errorf("midaz: check account request failed: %w", err)
+		return 0, "", nil, err
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusOK {
-		return true, nil
+	body, _ := io.ReadAll(resp.Body)
+	var acc struct {
+		ID string `json:"id"`
 	}
-	if resp.StatusCode == http.StatusNotFound {
-		return false, nil
+	if resp.StatusCode == http.StatusOK {
+		_ = json.Unmarshal(body, &acc)
 	}
 
-	body, _ := io.ReadAll(resp.Body)
-	return false, fmt.Errorf("midaz: unexpected check account status HTTP %d: %s", resp.StatusCode, string(body))
+	return resp.StatusCode, acc.ID, body, nil
 }
 
 // CreateAccount provisions an account in Midaz, supporting native parentAccountId hierarchy.
@@ -123,7 +166,11 @@ func (c *MidazClient) CreateAccount(ctx context.Context, organizationID, ledgerI
 
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusConflict {
-		// Account already exists
+		// Alias already taken: return the existing account id (callers use it as parentAccountId).
+		status, id, _, err := c.getAccountByAlias(ctx, organizationID, ledgerID, alias)
+		if err == nil && status == http.StatusOK && id != "" {
+			return id, nil
+		}
 		return alias, nil
 	}
 
@@ -150,8 +197,6 @@ func (c *MidazClient) PostTransaction(ctx context.Context, organizationID, ledge
 	url := fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/transactions/json",
 		c.cfg.MidazTransactionURL, organizationID, ledgerID)
 
-	scale := int32(2)
-	centsValue := tx.Amount.Mul(decimal.NewFromInt(100)).IntPart()
 	asset := tx.AssetCode
 	if asset == "" {
 		asset = "BRL"
@@ -193,15 +238,12 @@ func (c *MidazClient) PostTransaction(ctx context.Context, organizationID, ledge
 	}
 
 	payload := map[string]any{
-		"chartOfAccountsGroupName": tx.ChartOfAccountsGroupName,
-		"description":              tx.Description,
-		"code":                     tx.Code,
-		"pending":                  tx.Pending,
-		"metadata":                 tx.Metadata,
+		"description": tx.Description,
+		"code":        tx.Code,
+		"pending":     tx.Pending,
 		"send": map[string]any{
 			"asset": asset,
-			"value": centsValue,
-			"scale": scale,
+			"value": tx.Amount.StringFixed(2),
 			"source": map[string]any{
 				"from": []map[string]any{
 					{
@@ -219,6 +261,8 @@ func (c *MidazClient) PostTransaction(ctx context.Context, organizationID, ledge
 			},
 		},
 	}
+
+	setOptionalTransactionFields(payload, tx.ChartOfAccountsGroupName, tx.Metadata)
 
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -279,17 +323,94 @@ func (c *MidazClient) CommitTransaction(ctx context.Context, organizationID, led
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusConflict {
-		// Already committed
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusCreated {
 		return nil
 	}
 
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("midaz: commit transaction rejected (HTTP %d): %s", resp.StatusCode, string(body))
+	body, _ := io.ReadAll(resp.Body)
+
+	// Midaz answers 422/0099 to a commit of a transaction that is no longer PENDING, and also
+	// while another commit/cancel holds its lock (kept for 300s after success). A retry after a
+	// commit that succeeded (e.g. response lost) lands here: it is only a success once the
+	// transaction really is APPROVED (a CANCELED one must still be reported).
+	if errors.Is(mapMidazStateError(body), domain.ErrMidazTransactionNotPending) {
+		status, err := c.settledTransactionStatus(ctx, organizationID, ledgerID, transactionID)
+		if err == nil && status == transactionStatusApproved {
+			return nil
+		}
+		if err == nil {
+			return fmt.Errorf("%w: transaction %s is %s", domain.ErrMidazTransactionNotPending, transactionID, status)
+		}
+		return fmt.Errorf("%w: %s", domain.ErrMidazTransactionNotPending, strings.TrimSpace(string(body)))
 	}
 
-	return nil
+	return fmt.Errorf("midaz: commit transaction rejected (HTTP %d): %s", resp.StatusCode, string(body))
+}
+
+// settledTransactionStatus waits for a transaction to leave PENDING. Midaz writes the new status
+// of a commit/cancel asynchronously, so right after one the transaction can still read PENDING.
+func (c *MidazClient) settledTransactionStatus(ctx context.Context, organizationID, ledgerID, transactionID string) (string, error) {
+	delay := 100 * time.Millisecond
+	deadline := time.Now().Add(statusSettleTimeout)
+	for {
+		status, err := c.transactionStatus(ctx, organizationID, ledgerID, transactionID)
+		if err != nil || status != transactionStatusPending || time.Now().After(deadline) {
+			return status, err
+		}
+		select {
+		case <-ctx.Done():
+			return status, ctx.Err()
+		case <-time.After(delay):
+		}
+		if delay < time.Second {
+			delay *= 2
+		}
+	}
+}
+
+// transactionStatus reads the status code (PENDING, APPROVED, CANCELED...) of a Midaz transaction.
+func (c *MidazClient) transactionStatus(ctx context.Context, organizationID, ledgerID, transactionID string) (string, error) {
+	endpoint := fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/transactions/%s",
+		c.cfg.MidazTransactionURL, organizationID, ledgerID, transactionID)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	c.setHeaders(req)
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("midaz: get transaction rejected (HTTP %d): %s", resp.StatusCode, string(body))
+	}
+
+	var tx struct {
+		Status struct {
+			Code string `json:"code"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(body, &tx); err != nil {
+		return "", fmt.Errorf("midaz: failed parsing transaction: %w", err)
+	}
+
+	return tx.Status.Code, nil
+}
+
+// setOptionalTransactionFields adds fields Midaz rejects when empty: an empty
+// chartOfAccountsGroupName is reported as an unexpected field (0053).
+func setOptionalTransactionFields(payload map[string]any, chartOfAccountsGroupName string, metadata map[string]any) {
+	if chartOfAccountsGroupName != "" {
+		payload["chartOfAccountsGroupName"] = chartOfAccountsGroupName
+	}
+	if len(metadata) > 0 {
+		payload["metadata"] = metadata
+	}
 }
 
 // CancelTransaction cancels a PENDING transaction in Midaz (POST .../transactions/{id}/cancel).
@@ -385,8 +506,6 @@ func (c *MidazClient) PostMultiSourceTransaction(ctx context.Context, organizati
 	url := fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/transactions/json",
 		c.cfg.MidazTransactionURL, organizationID, ledgerID)
 
-	scale := int32(2)
-	centsValue := tx.TotalAmount.Mul(decimal.NewFromInt(100)).IntPart()
 	asset := tx.AssetCode
 	if asset == "" {
 		asset = "BRL"
@@ -401,6 +520,9 @@ func (c *MidazClient) PostMultiSourceTransaction(ctx context.Context, organizati
 				"value": src.Amount.StringFixed(2),
 			},
 			"description": src.Description,
+		}
+		if len(src.Metadata) > 0 {
+			fromLegs[i]["metadata"] = src.Metadata
 		}
 	}
 
@@ -420,25 +542,26 @@ func (c *MidazClient) PostMultiSourceTransaction(ctx context.Context, organizati
 	})
 
 	for _, ded := range tx.Deductions {
-		toLegs = append(toLegs, map[string]any{
+		leg := map[string]any{
 			"accountAlias": ded.AccountAlias,
 			"amount": map[string]any{
 				"asset": asset,
 				"value": ded.Amount.StringFixed(2),
 			},
 			"description": ded.Description,
-		})
+		}
+		if len(ded.Metadata) > 0 {
+			leg["metadata"] = ded.Metadata
+		}
+		toLegs = append(toLegs, leg)
 	}
 
 	payload := map[string]any{
-		"chartOfAccountsGroupName": tx.ChartOfAccountsGroupName,
-		"description":              tx.Description,
-		"code":                     tx.Code,
-		"metadata":                 tx.Metadata,
+		"description": tx.Description,
+		"code":        tx.Code,
 		"send": map[string]any{
 			"asset": asset,
-			"value": centsValue,
-			"scale": scale,
+			"value": tx.TotalAmount.StringFixed(2),
 			"source": map[string]any{
 				"from": fromLegs,
 			},
@@ -447,6 +570,8 @@ func (c *MidazClient) PostMultiSourceTransaction(ctx context.Context, organizati
 			},
 		},
 	}
+
+	setOptionalTransactionFields(payload, tx.ChartOfAccountsGroupName, tx.Metadata)
 
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -491,7 +616,10 @@ func (c *MidazClient) PostMultiSourceTransaction(ctx context.Context, organizati
 func (c *MidazClient) setIdempotencyHeaders(req *http.Request, code string) {
 	key := domain.MidazIdempotencyKey(code)
 	if key == "" {
-		return
+		// Without X-Idempotency Midaz deduplicates identical bodies by hash, so two distinct
+		// movements with the same content would collapse into one. No code means no retry
+		// identity, so use a unique key.
+		key = "rec:auto:" + uuid.NewString()
 	}
 	ttl := c.cfg.MidazIdempotencyTTLSeconds
 	if ttl <= 0 {

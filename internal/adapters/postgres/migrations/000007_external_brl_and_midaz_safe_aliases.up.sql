@@ -4,7 +4,7 @@
 ALTER TABLE receivables_accounts
 DROP COLUMN IF EXISTS external_account_alias;
 
--- Midaz only accepts aliases matching ^[a-zA-Z0-9@:_-]+$; rewrite legacy "/" aliases.
+-- Midaz only accepts aliases matching ^[a-zA-Z0-9@:_-]+$, rewrite legacy "/" aliases.
 -- Hierarchy is kept through parent_account_id (Midaz parentAccountId), not through the alias.
 UPDATE receivables_accounts
 SET mdr_revenue_account_alias = REPLACE(REPLACE(mdr_revenue_account_alias, '/mdr_revenue', '_mdr'), '/', '_')

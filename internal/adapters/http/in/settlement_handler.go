@@ -1,6 +1,7 @@
 package in
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -121,8 +122,14 @@ func (h *SettlementHandler) SettleDeposit(c *fiber.Ctx) error {
 		input.LedgerID = h.cfg.MidazLedgerID
 	}
 
-	if err := h.settleHandler.Execute(c.Context(), input); err != nil {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
+	// 409: decide again, repeating cannot work. 502: temporary failure, repeat the same request.
+	result, err := h.settleHandler.Settle(c.Context(), input)
+	if err != nil {
+		status := fiber.StatusBadGateway
+		if errors.Is(err, command.ErrSettlementConflict) {
+			status = fiber.StatusConflict
+		}
+		return c.Status(status).JSON(fiber.Map{"error": err.Error(), "settlement": result})
 	}
 
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
@@ -130,5 +137,6 @@ func (h *SettlementHandler) SettleDeposit(c *fiber.Ctx) error {
 		"bankTransactionId": input.BankTransactionID,
 		"reconciliationId":  input.ReconciliationID,
 		"receivablesCount":  len(input.Items),
+		"settlement":        result,
 	})
 }
