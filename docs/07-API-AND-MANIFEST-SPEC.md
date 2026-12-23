@@ -12,7 +12,7 @@
 | `GET` | `/v1/accounts/receivables/:id` | Retrieves receivables account details | Bearer / API Key |
 | `POST` | `/v1/accounts/receivables/:id/connections` | Links an acquirer connection (credentials) to account | Bearer / API Key |
 | `GET` | `/v1/accounts/receivables/:id/connections` | Lists all acquirer connections bound to account | Bearer / API Key |
-| `GET` | `/v1/connections` | Lists the connections with open receivables and the fee of the last 30 days | Bearer / API Key |
+| `GET` | `/v1/connections` | Lists the connections with open receivables and, for the sales of the last 30 days, the total fee and `fees`: what was charged by card brand, payment method and number of installments | Bearer / API Key |
 | `PUT` | `/v1/connections/:id/secret` | Replaces the acquirer key, after checking it with the acquirer | Bearer / API Key |
 | `POST` | `/v1/connections/:id/sync` | Manually triggers sync for a specific connection | Bearer / API Key |
 | `GET` | `/v1/agenda?connectionId=` | Unpaid installments summed by expected day and connection, overdue ones included | Bearer / API Key |
