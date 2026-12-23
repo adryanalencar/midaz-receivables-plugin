@@ -64,7 +64,7 @@ func (m *MockRepo) ListConnectionOverviews(ctx context.Context, companyID string
 	args := m.Called(ctx, companyID)
 	return args.Get(0).([]domain.ConnectionOverview), args.Error(1)
 }
-func (m *MockRepo) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string) error {
+func (m *MockRepo) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string, status domain.ConnectionStatus) error {
 	return nil
 }
 func (m *MockRepo) ReplaceAgreedRates(ctx context.Context, id string, rates []domain.AgreedRate) error {

@@ -88,6 +88,7 @@ func TestCompanyIsolation_ResourceRoutes(t *testing.T) {
 		{"GET", "/v1/accounts/receivables/%s/calendar", false, http.StatusOK},
 		{"POST", "/v1/connections/%s/sync", true, http.StatusServiceUnavailable},
 		{"PUT", "/v1/connections/%s/secret", true, http.StatusServiceUnavailable},
+		{"DELETE", "/v1/connections/%s", true, http.StatusServiceUnavailable},
 		{"PUT", "/v1/connections/%s/rates", true, http.StatusBadRequest}, // no rates in the body
 		{"POST", "/v1/connections/%s/edi", true, http.StatusServiceUnavailable},
 		{"POST", "/v1/connections/%s/sales/NSU1/cancel", true, http.StatusServiceUnavailable},

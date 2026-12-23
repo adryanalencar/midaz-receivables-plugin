@@ -76,8 +76,8 @@ func (m *MockRepository) ListConnectionOverviews(ctx context.Context, companyID 
 	return args.Get(0).([]domain.ConnectionOverview), args.Error(1)
 }
 
-func (m *MockRepository) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string) error {
-	args := m.Called(ctx, id, credentialsEncrypted)
+func (m *MockRepository) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string, status domain.ConnectionStatus) error {
+	args := m.Called(ctx, id, credentialsEncrypted, status)
 	return args.Error(0)
 }
 

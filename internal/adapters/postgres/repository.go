@@ -371,17 +371,17 @@ func (r *Repository) UpdateConnectionStatus(ctx context.Context, id string, stat
 	return nil
 }
 
-// UpdateConnectionCredentials replaces the encrypted credentials and makes the connection ACTIVE.
-func (r *Repository) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string) error {
+// UpdateConnectionCredentials replaces the encrypted credentials and the status that goes with them.
+func (r *Repository) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string, status domain.ConnectionStatus) error {
 	query := `
 		UPDATE acquirer_connections
 		SET credentials_encrypted = $2,
-		    status = 'ACTIVE',
+		    status = $3,
 		    updated_at = NOW()
 		WHERE id = $1
 	`
 
-	res, err := r.db.ExecContext(ctx, query, id, credentialsEncrypted)
+	res, err := r.db.ExecContext(ctx, query, id, credentialsEncrypted, status)
 	if err != nil {
 		return fmt.Errorf("repository: failed to update connection credentials: %w", err)
 	}

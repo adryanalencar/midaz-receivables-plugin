@@ -76,6 +76,7 @@ func NewRouter(
 	connections.Put("/:id/secret", connectionHandler.ReplaceSecret)
 	connections.Put("/:id/rates", connectionHandler.ReplaceAgreedRates)
 	connections.Post("/:id/sync", connectionHandler.SyncConnection)
+	connections.Delete("/:id", connectionHandler.Disconnect)
 	connections.Post("/:id/edi", connectionHandler.ImportAditumEdi)
 
 	// Installments across all receivables accounts (read by the external reconciler)

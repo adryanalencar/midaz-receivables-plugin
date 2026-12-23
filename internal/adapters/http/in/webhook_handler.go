@@ -71,7 +71,7 @@ func (h *AcquirerWebhookHandler) handleAcquirerWebhook(c *fiber.Ctx, acquirer do
 	}
 	// A connection only accepts webhooks on its own acquirer route, so that one
 	// acquirer's (weaker) auth scheme can never be used to post another's events.
-	if conn == nil || conn.AcquirerType != acquirer {
+	if conn == nil || conn.AcquirerType != acquirer || conn.Status == domain.ConnectionStatusInactive {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "connection not found",
 		})
