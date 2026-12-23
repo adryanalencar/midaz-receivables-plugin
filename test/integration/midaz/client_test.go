@@ -259,6 +259,34 @@ func TestClient_MultiSourceNto1(t *testing.T) {
 	}
 }
 
+// Cents the deposit has above the receivables come from the external account in the same transaction.
+func TestClient_PostMultiSourceWithSurplusFromExternal(t *testing.T) {
+	l := NewLedger(t)
+	c := newClient(l)
+	recv := uniq("@receivables_sumup")
+	bank := uniq("@bank_itau")
+	l.MustAccount(t, recv, "deposit", "")
+	l.MustAccount(t, bank, "deposit", "")
+	l.Fund(t, recv, "147.00")
+
+	_, err := c.PostMultiSourceTransaction(context.Background(), l.OrgID, l.LedgerID, &domain.MultiSourceTransactionPayload{
+		Description: "settlement with surplus",
+		Code:        "SETTLE-" + uuid.NewString(),
+		TotalAmount: decimal.RequireFromString("147.03"),
+		AssetCode:   "BRL",
+		Sources: []domain.TransactionSourceLeg{
+			{AccountAlias: recv, Amount: decimal.RequireFromString("147.00"), Description: "R1"},
+			{AccountAlias: domain.ExternalBRLAccountAlias, Amount: decimal.RequireFromString("0.03"), Description: "Deposit above the receivables", Metadata: map[string]any{"reason": "ROUNDING"}},
+		},
+		DestinationAccountAlias: bank,
+	})
+	if err != nil {
+		t.Fatalf("PostMultiSourceTransaction: %v", err)
+	}
+	l.AssertBalance(t, recv, "0", "0")
+	l.AssertBalance(t, bank, "147.03", "0")
+}
+
 // Ownership is checked on the metadata, which Midaz omits from GET /accounts/alias/{alias}.
 func TestClient_FindAccountBringsMetadata(t *testing.T) {
 	l := NewLedger(t)

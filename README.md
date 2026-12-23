@@ -52,9 +52,12 @@ flowchart TD
   "targetOpenFinanceAccount": "@merchant_of_sicredi",
   "settlementDate": "2026-12-18T00:00:00Z",
   "items": [{ "receivableCode": "REC-SUMUP-987654321-1@5f0c2c1e7b0d4b7c9a3e2d1f0a9b8c7d", "amount": "97.00" }],
-  "deductions": [{ "feeType": "MACHINE_RENTAL", "chargedBy": "SUMUP", "description": "POS rental", "amount": "49.90" }]
+  "deductions": [{ "feeType": "MACHINE_RENTAL", "chargedBy": "SUMUP", "description": "POS rental", "amount": "49.90" }],
+  "surplus": "0.03"
 }
 ```
+
+Receivables plus `surplus` minus `deductions` must equal the deposit. `surplus` (optional) is money that belongs to no installment, such as cents of rounding; it is posted from `@external/BRL`.
 
 ---
 
