@@ -72,6 +72,8 @@ func NewRouter(
 	// Connections endpoints
 	connections := v1.Group("/connections")
 	connections.Use("/:id", ownConnection(connectionHandler.repo))
+	connections.Get("/", connectionHandler.ListOverviews)
+	connections.Put("/:id/secret", connectionHandler.ReplaceSecret)
 	connections.Post("/:id/sync", connectionHandler.SyncConnection)
 	connections.Post("/:id/edi", connectionHandler.ImportAditumEdi)
 

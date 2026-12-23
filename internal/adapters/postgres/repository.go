@@ -362,6 +362,32 @@ func (r *Repository) UpdateConnectionStatus(ctx context.Context, id string, stat
 	return nil
 }
 
+// UpdateConnectionCredentials replaces the encrypted credentials and makes the connection ACTIVE.
+func (r *Repository) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string) error {
+	query := `
+		UPDATE acquirer_connections
+		SET credentials_encrypted = $2,
+		    status = 'ACTIVE',
+		    updated_at = NOW()
+		WHERE id = $1
+	`
+
+	res, err := r.db.ExecContext(ctx, query, id, credentialsEncrypted)
+	if err != nil {
+		return fmt.Errorf("repository: failed to update connection credentials: %w", err)
+	}
+
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("repository: failed to update connection credentials: %w", err)
+	}
+	if rows == 0 {
+		return ErrConnectionNotFound
+	}
+
+	return nil
+}
+
 // SaveSaleWithInstallments atomically records a sale and its corresponding installment schedules.
 func (r *Repository) SaveSaleWithInstallments(ctx context.Context, sale *domain.Sale) error {
 	if sale.ID == "" {

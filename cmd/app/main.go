@@ -98,6 +98,7 @@ func main() {
 	var calendarHandler *query.GetCalendarHandler
 	var syncSalesHandler *command.SyncAcquirerSalesHandler
 	var importEdiHandler *command.ImportAditumEdiHandler
+	var replaceSecretHandler *command.ReplaceConnectionSecretHandler
 	backgroundWorkers := make([]bootstrap.BackgroundWorker, 0, 1)
 
 	if repo != nil {
@@ -109,6 +110,7 @@ func main() {
 
 		if encryptor != nil {
 			createConnectionHandler = command.NewCreateAcquirerConnectionHandler(repo, providerFactory, encryptor)
+			replaceSecretHandler = command.NewReplaceConnectionSecretHandler(repo, providerFactory, encryptor)
 			syncSalesHandler = command.NewSyncAcquirerSalesHandler(repo, providerFactory, encryptor, ingestSaleHandler, cfg)
 			importEdiHandler = command.NewImportAditumEdiHandler(repo, encryptor, ingestSaleHandler, cfg)
 		}
@@ -133,7 +135,8 @@ func main() {
 	accountHandler := httpIn.NewAccountHandler(cfg, repo, createAccountHandler, calendarHandler, midazClient)
 	connectionHandler := httpIn.NewConnectionHandler(cfg, repo, createConnectionHandler, ingestSaleHandler, providerFactory, encryptor).
 		WithLogger(logger).
-		WithSalesSync(syncSalesHandler, importEdiHandler)
+		WithSalesSync(syncSalesHandler, importEdiHandler).
+		WithSecretReplacement(replaceSecretHandler)
 	var settlementHandler *httpIn.SettlementHandler
 	if repo != nil {
 		settlementHandler = httpIn.NewSettlementHandler(cfg, repo, settleMatchedHandler)

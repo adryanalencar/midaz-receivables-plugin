@@ -71,6 +71,16 @@ func (m *MockRepository) UpdateConnectionStatus(ctx context.Context, id string, 
 	return args.Error(0)
 }
 
+func (m *MockRepository) ListConnectionOverviews(ctx context.Context, companyID string) ([]domain.ConnectionOverview, error) {
+	args := m.Called(ctx, companyID)
+	return args.Get(0).([]domain.ConnectionOverview), args.Error(1)
+}
+
+func (m *MockRepository) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string) error {
+	args := m.Called(ctx, id, credentialsEncrypted)
+	return args.Error(0)
+}
+
 func (m *MockRepository) SaveSaleWithInstallments(ctx context.Context, sale *domain.Sale) error {
 	args := m.Called(ctx, sale)
 	return args.Error(0)

@@ -25,6 +25,8 @@ type ConnectionHandler struct {
 	logger            libLog.Logger
 	syncHandler       *command.SyncAcquirerSalesHandler
 	ediHandler        *command.ImportAditumEdiHandler
+
+	replaceSecretHandler *command.ReplaceConnectionSecretHandler
 }
 
 func NewConnectionHandler(
@@ -67,6 +69,9 @@ func (h *ConnectionHandler) CreateConnection(c *fiber.Ctx) error {
 	input.ReceivablesAccountID = accountID
 
 	conn, err := h.createConnHandler.Execute(c.Context(), input)
+	if errors.Is(err, command.ErrDuplicateConnection) {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+	}
 	if err != nil {
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{
 			"error": err.Error(),
@@ -74,6 +79,52 @@ func (h *ConnectionHandler) CreateConnection(c *fiber.Ctx) error {
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(conn)
+}
+
+// ListOverviews lists the acquirer connections of the caller with what each one still has to pay.
+func (h *ConnectionHandler) ListOverviews(c *fiber.Ctx) error {
+	if h.repo == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "database repository is not available"})
+	}
+
+	items, err := h.repo.ListConnectionOverviews(c.Context(), callerCompany(c))
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{"items": items, "count": len(items)})
+}
+
+// ReplaceSecret swaps the key of a connection, for when the acquirer revoked or expired it.
+func (h *ConnectionHandler) ReplaceSecret(c *fiber.Ctx) error {
+	if h.replaceSecretHandler == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "credentials cannot be changed (database or credentials encryptor not configured)",
+		})
+	}
+
+	var input struct {
+		Secret string `json:"secret"`
+	}
+	if err := c.BodyParser(&input); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body JSON"})
+	}
+
+	err := h.replaceSecretHandler.Execute(c.Context(), c.Params("id"), input.Secret)
+	switch {
+	case errors.Is(err, domain.ErrConnectionNotFound):
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+	case err != nil:
+		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// WithSecretReplacement wires the credentials change. Without it, the endpoint answers 503.
+func (h *ConnectionHandler) WithSecretReplacement(handler *command.ReplaceConnectionSecretHandler) *ConnectionHandler {
+	h.replaceSecretHandler = handler
+	return h
 }
 
 // ListConnections lists all acquirer connections bound to a receivables account.
