@@ -29,6 +29,9 @@ type AcquirerConnection struct {
 	LastSyncError        *string          `json:"lastSyncError,omitempty"`
 	CreatedAt            time.Time        `json:"createdAt"`
 	UpdatedAt            time.Time        `json:"updatedAt"`
+
+	// AgreedRates is filled in when a single connection is read, and published in ConnectionOverview.
+	AgreedRates []AgreedRate `json:"-"`
 }
 
 // ConnectionCredentials represents the in-memory decrypted credentials structure.

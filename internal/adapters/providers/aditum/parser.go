@@ -168,6 +168,9 @@ func NormalizeSale(item *AditumChargeItem, connectionID, receivablesAccountID st
 		if tx.FeeAmount > 0 {
 			fee = decimal.NewFromInt(tx.FeeAmount).Div(decimal.NewFromInt(100)).Round(2)
 		}
+		if tx.FeeAmount == 0 && tx.NetAmount > 0 {
+			fee = decimal.Max(gross.Sub(decimal.NewFromInt(tx.NetAmount).Div(decimal.NewFromInt(100)).Round(2)), decimal.Zero)
+		}
 		if tx.NetAmount > 0 {
 			net = decimal.NewFromInt(tx.NetAmount).Div(decimal.NewFromInt(100)).Round(2)
 		} else {
@@ -235,6 +238,7 @@ func NormalizeSale(item *AditumChargeItem, connectionID, receivablesAccountID st
 		PaymentMethod:        paymentMethod,
 		CardBrand:            cardBrand,
 		Installments:         make([]domain.Installment, installmentsCount),
+		FeeMissing:           fee.IsZero(),
 		CreatedAt:            time.Now().UTC(),
 	}
 

@@ -41,6 +41,12 @@ type AcquirerProvider interface {
 	ParseWebhook(ctx context.Context, creds *ConnectionCredentials, headers map[string]string, body []byte) (*WebhookEvent, error)
 }
 
+// SaleCompleter is implemented by the adapters whose listing of sales leaves out the fee or the card. It is
+// called once for each new sale, because it costs one request to the acquirer.
+type SaleCompleter interface {
+	CompleteSale(ctx context.Context, creds *ConnectionCredentials, sale *Sale) error
+}
+
 type SalesFilter struct {
 	StartDate time.Time
 	EndDate   time.Time

@@ -143,6 +143,10 @@ func (h *SyncAcquirerSalesHandler) syncConnection(ctx context.Context, conn *dom
 		return result, err
 	}
 
+	if len(conn.AgreedRates) == 0 {
+		return fail(fmt.Errorf("sync_acquirer_sales: %w", domain.ErrNoAgreedRates))
+	}
+
 	creds, err := h.decryptCredentials(conn)
 	if err != nil {
 		return fail(err)
@@ -172,7 +176,7 @@ func (h *SyncAcquirerSalesHandler) syncConnection(ctx context.Context, conn *dom
 		sliceFailures := 0
 		for i := range sales {
 			sale := &sales[i]
-			ingested, err := h.ingestIfNeeded(ctx, conn, sale)
+			ingested, err := h.ingestIfNeeded(ctx, conn, provider, creds, sale)
 			if err != nil {
 				sliceFailures++
 				result.Failed = append(result.Failed, SaleSyncFailure{NSU: sale.NSU, Error: err.Error()})
@@ -204,7 +208,7 @@ func (h *SyncAcquirerSalesHandler) syncConnection(ctx context.Context, conn *dom
 
 // ingestIfNeeded books a sale unless every one of its installments is already stored
 // with a Midaz receivable transaction. It returns true when the sale was ingested.
-func (h *SyncAcquirerSalesHandler) ingestIfNeeded(ctx context.Context, conn *domain.AcquirerConnection, sale *domain.Sale) (bool, error) {
+func (h *SyncAcquirerSalesHandler) ingestIfNeeded(ctx context.Context, conn *domain.AcquirerConnection, provider domain.AcquirerProvider, creds *domain.ConnectionCredentials, sale *domain.Sale) (bool, error) {
 	if strings.TrimSpace(sale.NSU) == "" {
 		return false, errors.New("sale has no NSU")
 	}
@@ -222,6 +226,9 @@ func (h *SyncAcquirerSalesHandler) ingestIfNeeded(ctx context.Context, conn *dom
 		return false, nil
 	}
 
+	if err := CompleteSale(ctx, provider, creds, sale); err != nil {
+		return false, err
+	}
 	if err := h.ingestor.Execute(ctx, IngestAcquirerSaleInput{
 		OrganizationID: h.cfg.MidazOrganizationID,
 		LedgerID:       h.cfg.MidazLedgerID,
@@ -230,6 +237,15 @@ func (h *SyncAcquirerSalesHandler) ingestIfNeeded(ctx context.Context, conn *dom
 		return false, err
 	}
 	return true, nil
+}
+
+// CompleteSale asks the acquirer for what its listing or webhook left out of the sale, if anything.
+func CompleteSale(ctx context.Context, provider domain.AcquirerProvider, creds *domain.ConnectionCredentials, sale *domain.Sale) error {
+	completer, ok := provider.(domain.SaleCompleter)
+	if !ok || !sale.FeeMissing {
+		return nil
+	}
+	return completer.CompleteSale(ctx, creds, sale)
 }
 
 func (h *SyncAcquirerSalesHandler) allInstallmentsPosted(ctx context.Context, sale *domain.Sale) (bool, error) {

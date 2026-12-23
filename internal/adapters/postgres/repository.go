@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -16,7 +17,7 @@ import (
 var (
 	ErrAccountNotFound     = domain.ErrAccountNotFound
 	ErrConnectionNotFound  = domain.ErrConnectionNotFound
-	ErrSaleNotFound        = errors.New("repository: acquirer sale not found")
+	ErrSaleNotFound        = domain.ErrSaleNotFound
 	ErrInstallmentNotFound = domain.ErrInstallmentNotFound
 )
 
@@ -162,14 +163,18 @@ func (r *Repository) CreateAcquirerConnection(ctx context.Context, conn *domain.
 		INSERT INTO acquirer_connections (
 			id, receivables_account_id, acquirer_type, display_name,
 			credentials_encrypted, status, auto_sync_enabled, sync_interval_minutes,
-			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			created_at, updated_at, agreed_rates
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 	`
 
-	_, err := r.db.ExecContext(ctx, query,
+	rates, err := agreedRatesJSON(conn.AgreedRates)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx, query,
 		conn.ID, conn.ReceivablesAccountID, conn.AcquirerType, conn.DisplayName,
 		conn.CredentialsEncrypted, conn.Status, conn.AutoSyncEnabled, conn.SyncIntervalMinutes,
-		conn.CreatedAt, conn.UpdatedAt,
+		conn.CreatedAt, conn.UpdatedAt, rates,
 	)
 	if err != nil {
 		return fmt.Errorf("repository: failed to insert acquirer connection: %w", err)
@@ -184,7 +189,7 @@ func (r *Repository) FindAcquirerConnectionByID(ctx context.Context, id string) 
 		SELECT id, receivables_account_id, acquirer_type, display_name,
 		       credentials_encrypted, status, auto_sync_enabled, sync_interval_minutes,
 		       last_sync_at, last_sync_status, last_sync_error,
-		       created_at, updated_at
+		       created_at, updated_at, agreed_rates
 		FROM acquirer_connections
 		WHERE id = $1
 	`
@@ -192,18 +197,22 @@ func (r *Repository) FindAcquirerConnectionByID(ctx context.Context, id string) 
 	var conn domain.AcquirerConnection
 	var lastSyncAt sql.NullTime
 	var lastSyncStatus, lastSyncError sql.NullString
+	var rates []byte
 
 	err := r.db.QueryRowContext(ctx, query, id).Scan(
 		&conn.ID, &conn.ReceivablesAccountID, &conn.AcquirerType, &conn.DisplayName,
 		&conn.CredentialsEncrypted, &conn.Status, &conn.AutoSyncEnabled, &conn.SyncIntervalMinutes,
 		&lastSyncAt, &lastSyncStatus, &lastSyncError,
-		&conn.CreatedAt, &conn.UpdatedAt,
+		&conn.CreatedAt, &conn.UpdatedAt, &rates,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrConnectionNotFound
 		}
 		return nil, fmt.Errorf("repository: failed to query acquirer connection by id: %w", err)
+	}
+	if err := json.Unmarshal(rates, &conn.AgreedRates); err != nil {
+		return nil, fmt.Errorf("repository: failed to read agreed rates: %w", err)
 	}
 
 	if lastSyncAt.Valid {
@@ -407,9 +416,10 @@ func (r *Repository) SaveSaleWithInstallments(ctx context.Context, sale *domain.
 			id, connection_id, receivables_account_id, acquirer,
 			nsu, tid, authorization_code, sale_date,
 			gross_amount, total_mdr_fee, total_net_amount,
-			installments_count, payment_method, card_brand, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			installments_count, payment_method, card_brand, created_at, fee_estimated
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		ON CONFLICT (connection_id, nsu) DO UPDATE SET
+			fee_estimated = EXCLUDED.fee_estimated,
 			gross_amount = EXCLUDED.gross_amount,
 			total_mdr_fee = EXCLUDED.total_mdr_fee,
 			total_net_amount = EXCLUDED.total_net_amount
@@ -421,7 +431,7 @@ func (r *Repository) SaveSaleWithInstallments(ctx context.Context, sale *domain.
 		sale.ID, sale.ConnectionID, sale.ReceivablesAccountID, sale.Acquirer,
 		sale.NSU, sale.TID, sale.AuthorizationCode, sale.SaleDate,
 		sale.GrossAmount, sale.TotalMDRFee, sale.TotalNetAmount,
-		sale.InstallmentsCount, sale.PaymentMethod, sale.CardBrand, sale.CreatedAt,
+		sale.InstallmentsCount, sale.PaymentMethod, sale.CardBrand, sale.CreatedAt, sale.FeeEstimated,
 	).Scan(&saleID)
 	if err != nil {
 		return fmt.Errorf("repository: failed to insert/update sale: %w", err)
@@ -500,7 +510,7 @@ func (r *Repository) FindSaleByNSU(ctx context.Context, connectionID, nsu string
 		SELECT id, connection_id, receivables_account_id, acquirer,
 		       nsu, tid, authorization_code, sale_date,
 		       gross_amount, total_mdr_fee, total_net_amount,
-		       installments_count, payment_method, card_brand, created_at
+		       installments_count, payment_method, card_brand, created_at, fee_estimated
 		FROM acquirer_sales
 		WHERE connection_id = $1 AND nsu = $2
 	`
@@ -512,7 +522,7 @@ func (r *Repository) FindSaleByNSU(ctx context.Context, connectionID, nsu string
 		&sale.ID, &sale.ConnectionID, &sale.ReceivablesAccountID, &sale.Acquirer,
 		&sale.NSU, &tid, &authCode, &sale.SaleDate,
 		&sale.GrossAmount, &sale.TotalMDRFee, &sale.TotalNetAmount,
-		&sale.InstallmentsCount, &sale.PaymentMethod, &cardBrand, &sale.CreatedAt,
+		&sale.InstallmentsCount, &sale.PaymentMethod, &cardBrand, &sale.CreatedAt, &sale.FeeEstimated,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

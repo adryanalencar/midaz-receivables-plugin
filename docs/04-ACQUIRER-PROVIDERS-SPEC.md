@@ -65,13 +65,15 @@ Stored in `acquirer_connections.credentials_encrypted`:
    - `GET /v0.1/me/payouts`
    - Returns date ranges, scheduled payout dates, and transaction IDs bundled into each bank wire.
 
+The `/v0.1/me/*` endpoints are deprecated: the current ones are `/v2.1/merchants/{merchant_code}/transactions` and `/history`.
+
 ### 2.4. Normalization to Domain Contracts
 - `Sale.Acquirer`: `"SUMUP"`
 - `Sale.NSU`: `transaction_code` (e.g. `"TD4K9X8L"`)
 - `Sale.TID`: `id`
 - `Sale.GrossAmount`: `amount` (e.g. 150.00)
-- `Sale.TotalMDRFee`: `fee_amount` (e.g. 4.50)
-- `Sale.TotalNetAmount`: `net_amount` (e.g. 145.50)
+- `Sale.TotalMDRFee`: `fee_amount` (e.g. 4.50), only sent by `GET /v0.1/me/transactions?id=`, read once for each new sale, with the brand (`card.type`) and `process_as`
+- `Sale.TotalNetAmount`: gross minus fee
 - `Sale.InstallmentsCount`: `installments_count` (e.g. 3)
 
 ---

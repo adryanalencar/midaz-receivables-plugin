@@ -1,7 +1,9 @@
 package sumup
 
 import (
+	"cmp"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
@@ -38,6 +40,8 @@ type SumUpTransaction struct {
 	Timestamp         string             `json:"timestamp"`
 	Status            string             `json:"status"` // "SUCCESSFUL", "CANCELLED", "FAILED"
 	PaymentType       string             `json:"payment_type"`
+	EntryMode         string             `json:"entry_mode"`
+	ProcessAs         string             `json:"process_as"` // "CREDIT", "DEBIT"
 	InstallmentsCount int                `json:"installments_count"`
 	Card              *SumUpCard         `json:"card,omitempty"`
 	FeeAmount         float64            `json:"fee_amount"`
@@ -47,7 +51,7 @@ type SumUpTransaction struct {
 }
 
 type SumUpCard struct {
-	Type        string `json:"type"` // "CREDIT", "DEBIT"
+	Type        string `json:"type"` // the brand, such as "VISA"
 	Brand       string `json:"brand"`
 	Last4Digits string `json:"last_4_digits"`
 }
@@ -69,6 +73,32 @@ type SumUpPayoutItem struct {
 	Currency       string   `json:"currency"`
 	Status         string   `json:"status"`
 	TransactionIDs []string `json:"transaction_ids"`
+}
+
+// payment returns the payment method and the card brand. The history only tells Pix and boleto apart;
+// brand and debit or credit come with the full transaction.
+func (tx *SumUpTransaction) payment() (method, brand string) {
+	switch {
+	case strings.Contains(strings.ToLower(tx.EntryMode), "pix"):
+		return "PIX", ""
+	case strings.EqualFold(tx.PaymentType, "BOLETO"):
+		return "BOLETO", ""
+	}
+
+	kind := strings.ToUpper(tx.ProcessAs)
+	if tx.Card != nil {
+		brand = tx.Card.Brand
+		switch cardType := strings.ToUpper(tx.Card.Type); cardType {
+		case "CREDIT", "DEBIT":
+			kind = cmp.Or(kind, cardType)
+		default:
+			brand = cmp.Or(brand, tx.Card.Type)
+		}
+	}
+	if kind == "DEBIT" {
+		return "DEBIT_CARD", brand
+	}
+	return "CREDIT_CARD", brand
 }
 
 // NormalizeSale converts a raw SumUp transaction into the standardized domain Sale entity.
@@ -100,14 +130,7 @@ func NormalizeSale(tx *SumUpTransaction, connectionID, receivablesAccountID stri
 		installmentsCount = 1
 	}
 
-	cardBrand := ""
-	paymentMethod := "CREDIT_CARD"
-	if tx.Card != nil {
-		cardBrand = tx.Card.Brand
-		if tx.Card.Type == "DEBIT" {
-			paymentMethod = "DEBIT_CARD"
-		}
-	}
+	paymentMethod, cardBrand := tx.payment()
 
 	nsu := tx.TransactionCode
 	if nsu == "" {
@@ -128,6 +151,7 @@ func NormalizeSale(tx *SumUpTransaction, connectionID, receivablesAccountID stri
 		PaymentMethod:        paymentMethod,
 		CardBrand:            cardBrand,
 		Installments:         make([]domain.Installment, installmentsCount),
+		FeeMissing:           fee.IsZero(), // the history does not send it, see CompleteSale
 		CreatedAt:            time.Now().UTC(),
 	}
 
@@ -156,8 +180,8 @@ func NormalizeSale(tx *SumUpTransaction, connectionID, receivablesAccountID stri
 
 		// Expected settlement: 30 days per installment
 		settlementDays := 30 * instNum
-		if paymentMethod == "DEBIT_CARD" {
-			settlementDays = 1 // Debit card settles in D+1
+		if paymentMethod == "DEBIT_CARD" || paymentMethod == "PIX" {
+			settlementDays = 1 // D+1
 		}
 		expectedSettlement := saleTime.AddDate(0, 0, settlementDays)
 

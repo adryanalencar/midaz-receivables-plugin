@@ -128,19 +128,16 @@ func (h *ConnectionHandler) ReplaceAgreedRates(c *fiber.Ctx) error {
 	}
 
 	var input struct {
-		Rates *[]domain.AgreedRate `json:"rates"`
+		Rates []domain.AgreedRate `json:"rates"`
 	}
 	if err := c.BodyParser(&input); err != nil {
 		return badRequest(c, "invalid request body JSON")
 	}
-	if input.Rates == nil { // a missing field must not erase the table
-		return badRequest(c, "rates is required")
-	}
-	if err := domain.ValidateAgreedRates(*input.Rates); err != nil {
+	if err := domain.ValidateAgreedRates(input.Rates); err != nil {
 		return badRequest(c, err.Error())
 	}
 
-	err := h.repo.ReplaceAgreedRates(c.Context(), c.Params("id"), *input.Rates)
+	err := h.repo.ReplaceAgreedRates(c.Context(), c.Params("id"), input.Rates)
 	switch {
 	case errors.Is(err, domain.ErrConnectionNotFound):
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})

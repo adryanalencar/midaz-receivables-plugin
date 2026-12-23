@@ -134,6 +134,49 @@ func (a *Adapter) FetchSales(ctx context.Context, creds *domain.ConnectionCreden
 	return sales, nil
 }
 
+// CompleteSale reads the full transaction, the only place where SumUp sends the fee, the card brand and
+// whether it was debit or credit.
+func (a *Adapter) CompleteSale(ctx context.Context, creds *domain.ConnectionCredentials, sale *domain.Sale) error {
+	if creds.APIKey == "" {
+		return ErrMissingAPIKey
+	}
+	if sale.TID == "" {
+		return errors.New("sumup: sale has no transaction id")
+	}
+
+	endpoint := fmt.Sprintf("%s/v0.1/me/transactions?id=%s", a.baseURL, url.QueryEscape(sale.TID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("sumup: failed to create transaction request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+creds.APIKey)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("sumup: transaction request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("sumup: transaction %s returned HTTP %d", sale.TID, resp.StatusCode)
+	}
+
+	var tx SumUpTransaction
+	if err := json.NewDecoder(resp.Body).Decode(&tx); err != nil {
+		return fmt.Errorf("sumup: failed to decode transaction %s: %w", sale.TID, err)
+	}
+	full, err := NormalizeSale(&tx, sale.ConnectionID, sale.ReceivablesAccountID)
+	if err != nil {
+		return err
+	}
+	// Another sale here would book the wrong amount under this NSU.
+	if full.NSU != sale.NSU || !full.GrossAmount.Equal(sale.GrossAmount) {
+		return fmt.Errorf("sumup: transaction %s does not match the one in the history", sale.TID)
+	}
+	*sale = *full
+	return nil
+}
+
 func (a *Adapter) fetchHistoryPage(ctx context.Context, apiKey, rawQuery string) (*SumUpHistoryResponse, error) {
 	endpoint := fmt.Sprintf("%s/v0.1/me/transactions/history?%s", a.baseURL, rawQuery)
 

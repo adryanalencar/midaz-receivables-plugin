@@ -38,6 +38,32 @@ type Sale struct {
 	CardBrand            string          `json:"cardBrand,omitempty"`
 	Installments         []Installment   `json:"installments"`
 	CreatedAt            time.Time       `json:"createdAt"`
+
+	// FeeMissing is set by the adapters when the acquirer did not send the fee. Such a sale must not be
+	// booked before the fee is found, with SaleCompleter or in the agreed rates.
+	FeeMissing bool `json:"-"`
+	// FeeEstimated tells that the fee comes from the agreed rates, not from the acquirer.
+	FeeEstimated bool `json:"feeEstimated,omitempty"`
+}
+
+// SetFee changes the fee and the net amounts, of the sale and of each installment. The cents that do not
+// divide go to the first installment, as in the adapters.
+func (s *Sale) SetFee(fee decimal.Decimal) {
+	s.TotalMDRFee = fee
+	s.TotalNetAmount = s.GrossAmount.Sub(fee)
+	if len(s.Installments) == 0 {
+		return
+	}
+	count := decimal.NewFromInt(int64(len(s.Installments)))
+	share := fee.DivRound(count, 2)
+	for i := range s.Installments {
+		inst := &s.Installments[i]
+		inst.MDRFee = share
+		if i == 0 {
+			inst.MDRFee = fee.Sub(share.Mul(count)).Add(share)
+		}
+		inst.NetAmount = inst.GrossAmount.Sub(inst.MDRFee)
+	}
 }
 
 // Installment represents a single installment line belonging to a Sale.
