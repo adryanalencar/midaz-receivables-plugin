@@ -142,7 +142,9 @@ func (c *MidazClient) FindAccount(ctx context.Context, organizationID, ledgerID,
 	var status int
 	var body []byte
 	var err error
-	if _, parseErr := uuid.Parse(idOrAlias); parseErr == nil {
+	_, parseErr := uuid.Parse(idOrAlias)
+	byID := parseErr == nil
+	if byID {
 		status, body, err = c.getAccount(ctx, organizationID, ledgerID, "/"+url.PathEscape(idOrAlias))
 	} else {
 		status, _, body, err = c.getAccountByAlias(ctx, organizationID, ledgerID, idOrAlias)
@@ -156,6 +158,12 @@ func (c *MidazClient) FindAccount(ctx context.Context, organizationID, ledgerID,
 		var acc domain.MidazAccount
 		if err := json.Unmarshal(body, &acc); err != nil {
 			return nil, fmt.Errorf("midaz: invalid account response: %w", err)
+		}
+		if !byID { // Midaz omits the metadata when reading by alias
+			if _, err := uuid.Parse(acc.ID); err != nil {
+				return nil, fmt.Errorf("midaz: account %s has an invalid id: %w", idOrAlias, err)
+			}
+			return c.FindAccount(ctx, organizationID, ledgerID, acc.ID)
 		}
 		return &acc, nil
 	case http.StatusNotFound:

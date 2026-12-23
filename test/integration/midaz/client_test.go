@@ -258,3 +258,29 @@ func TestClient_MultiSourceNto1(t *testing.T) {
 		}
 	}
 }
+
+// Ownership is checked on the metadata, which Midaz omits from GET /accounts/alias/{alias}.
+func TestClient_FindAccountBringsMetadata(t *testing.T) {
+	l := NewLedger(t)
+	c := newClient(l)
+	ctx := context.Background()
+
+	alias, company := uniq("@receivables"), uuid.NewString()
+	id, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, alias, "Receivables", "deposit", nil, company)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, ref := range []string{alias, id} {
+		acc, err := c.FindAccount(ctx, l.OrgID, l.LedgerID, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !acc.OwnedBy(company) || acc.OwnedBy(uuid.NewString()) {
+			t.Fatalf("%s: wrong owner in metadata: %+v", ref, acc)
+		}
+	}
+	if acc, err := c.FindAccount(ctx, l.OrgID, l.LedgerID, "@does_not_exist"); err != nil || acc != nil {
+		t.Fatalf("missing alias: want nil,nil got %+v,%v", acc, err)
+	}
+}
