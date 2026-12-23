@@ -1,0 +1,127 @@
+package in
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+)
+
+// SalesHandler serves the receivables screens: what is to be paid by day, and the sales behind it.
+type SalesHandler struct {
+	repo domain.SalesQueryRepository
+}
+
+// NewSalesHandler creates the handler. repo is nil when the database is unavailable.
+func NewSalesHandler(repo domain.SalesQueryRepository) *SalesHandler {
+	return &SalesHandler{repo: repo}
+}
+
+// RegisterSalesRoutes adds the routes to the app.
+func RegisterSalesRoutes(app *fiber.App, h *SalesHandler) {
+	app.Get("/v1/agenda", h.ready, h.ListAgenda)
+	app.Get("/v1/sales", h.ready, h.ListSales)
+	app.Get("/v1/sales/:id", h.ready, h.GetSale)
+}
+
+func (h *SalesHandler) ready(c *fiber.Ctx) error {
+	if h.repo == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "database repository is not available"})
+	}
+	return c.Next()
+}
+
+func badRequest(c *fiber.Ctx, message string) error {
+	return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": message})
+}
+
+func queryError(c *fiber.Ctx, err error) error {
+	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+}
+
+// ListAgenda returns the unpaid installments by expected day and connection. Query params: connectionId.
+func (h *SalesHandler) ListAgenda(c *fiber.Ctx) error {
+	connectionID, ok := queryUUID(c, "connectionId")
+	if !ok {
+		return badRequest(c, "connectionId must be a UUID")
+	}
+	items, err := h.repo.ListAgenda(c.Context(), callerCompany(c), connectionID)
+	if err != nil {
+		return queryError(c, err)
+	}
+	return c.JSON(fiber.Map{"items": items, "count": len(items)})
+}
+
+// ListSales returns one page of sales, newest first.
+// Query params: connectionId, status (one or more, comma separated), nsu, from, to (YYYY-MM-DD), limit, offset.
+func (h *SalesHandler) ListSales(c *fiber.Ctx) error {
+	filter := domain.SaleListFilter{CompanyID: callerCompany(c), NSU: strings.TrimSpace(c.Query("nsu"))}
+
+	var ok bool
+	if filter.ConnectionID, ok = queryUUID(c, "connectionId"); !ok {
+		return badRequest(c, "connectionId must be a UUID")
+	}
+	if raw := strings.TrimSpace(c.Query("status")); raw != "" {
+		for _, value := range strings.Split(raw, ",") {
+			status := domain.SaleStatus(strings.ToUpper(strings.TrimSpace(value)))
+			if !status.Valid() {
+				return badRequest(c, "unknown status "+value)
+			}
+			filter.Statuses = append(filter.Statuses, status)
+		}
+	}
+	for name, target := range map[string]**time.Time{"from": &filter.From, "to": &filter.To} {
+		if raw := strings.TrimSpace(c.Query(name)); raw != "" {
+			day, err := time.Parse("2006-01-02", raw)
+			if err != nil {
+				return badRequest(c, name+" must be YYYY-MM-DD")
+			}
+			*target = &day
+		}
+	}
+	for name, target := range map[string]*int{"limit": &filter.Limit, "offset": &filter.Offset} {
+		if raw := c.Query(name); raw != "" {
+			n, err := strconv.ParseUint(raw, 10, 31)
+			if err != nil {
+				return badRequest(c, name+" must be a non-negative integer")
+			}
+			*target = int(n)
+		}
+	}
+
+	items, totals, err := h.repo.ListSales(c.Context(), filter)
+	if err != nil {
+		return queryError(c, err)
+	}
+	return c.JSON(fiber.Map{"items": items, "count": len(items), "total": totals.Count, "totals": totals})
+}
+
+// GetSale returns a sale with its installments.
+func (h *SalesHandler) GetSale(c *fiber.Ctx) error {
+	id := c.Params("id")
+	if _, err := uuid.Parse(id); err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": domain.ErrSaleNotFound.Error()})
+	}
+	sale, err := h.repo.GetSale(c.Context(), callerCompany(c), id)
+	if errors.Is(err, domain.ErrSaleNotFound) {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+	}
+	if err != nil {
+		return queryError(c, err)
+	}
+	return c.JSON(sale)
+}
+
+// queryUUID returns an optional UUID parameter, and false when it is not one.
+func queryUUID(c *fiber.Ctx, name string) (string, bool) {
+	value := strings.TrimSpace(c.Query(name))
+	if value == "" {
+		return "", true
+	}
+	id, err := uuid.Parse(value)
+	return id.String(), err == nil
+}

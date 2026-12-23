@@ -1,0 +1,105 @@
+package domain
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/shopspring/decimal"
+)
+
+// ErrSaleNotFound is returned when the sale does not exist or belongs to another company.
+var ErrSaleNotFound = errors.New("sale not found")
+
+// SaleStatus sums up the installments of a sale.
+type SaleStatus string
+
+const (
+	SaleStatusOpen       SaleStatus = "OPEN"       // something still to be paid, nothing late
+	SaleStatusOverdue    SaleStatus = "OVERDUE"    // an unpaid installment is past its expected date
+	SaleStatusSettled    SaleStatus = "SETTLED"    // every installment was paid and reconciled
+	SaleStatusCancelled  SaleStatus = "CANCELLED"  // at least one installment was cancelled
+	SaleStatusChargeback SaleStatus = "CHARGEBACK" // at least one installment was charged back
+)
+
+// Valid reports whether the status exists.
+func (s SaleStatus) Valid() bool {
+	switch s {
+	case SaleStatusOpen, SaleStatusOverdue, SaleStatusSettled, SaleStatusCancelled, SaleStatusChargeback:
+		return true
+	default:
+		return false
+	}
+}
+
+// SaleListFilter narrows the listing of sales. Dates are days in Brazil, both included.
+type SaleListFilter struct {
+	CompanyID    string // Optional: only sales of this company
+	ConnectionID string
+	NSU          string // start of the NSU
+	Statuses     []SaleStatus
+	From         *time.Time
+	To           *time.Time
+	Limit        int
+	Offset       int
+}
+
+// SaleView is a sale plus how much of it was paid.
+type SaleView struct {
+	ID                string          `json:"id"`
+	ConnectionID      string          `json:"connectionId"`
+	Acquirer          AcquirerType    `json:"acquirer"`
+	NSU               string          `json:"nsu"`
+	AuthorizationCode string          `json:"authorizationCode,omitempty"`
+	SaleDate          time.Time       `json:"saleDate"`
+	SaleDay           string          `json:"saleDay"` // YYYY-MM-DD in Brazil
+	GrossAmount       decimal.Decimal `json:"grossAmount"`
+	FeeAmount         decimal.Decimal `json:"feeAmount"`
+	NetAmount         decimal.Decimal `json:"netAmount"`
+	InstallmentsCount int             `json:"installmentsCount"`
+	PaymentMethod     string          `json:"paymentMethod"`
+	CardBrand         string          `json:"cardBrand,omitempty"`
+	Status            SaleStatus      `json:"status"`
+	SettledCount      int             `json:"settledCount"`       // installments already paid
+	NextDate          *time.Time      `json:"nextDate,omitempty"` // expected date of the oldest unpaid installment
+}
+
+// SaleDetail is a sale with its installments.
+type SaleDetail struct {
+	SaleView
+	Installments []Installment `json:"installments"`
+}
+
+// SalesTotals covers every sale of the filter, not only the page. Reversed sales (cancelled or charged
+// back, even in part) are left out of the amounts and counted apart.
+type SalesTotals struct {
+	Count          int             `json:"-"` // every sale, reversed ones included
+	GrossAmount    decimal.Decimal `json:"grossAmount"`
+	FeeAmount      decimal.Decimal `json:"feeAmount"`
+	NetAmount      decimal.Decimal `json:"netAmount"`
+	ReversedCount  int             `json:"reversedCount"`
+	ReversedAmount decimal.Decimal `json:"reversedAmount"` // gross
+}
+
+// AgendaEntry is what one connection is expected to pay on one day.
+type AgendaEntry struct {
+	Date         string          `json:"date"` // YYYY-MM-DD
+	ConnectionID string          `json:"connectionId"`
+	Acquirer     AcquirerType    `json:"acquirer"`
+	Count        int             `json:"count"` // installments
+	GrossAmount  decimal.Decimal `json:"grossAmount"`
+	FeeAmount    decimal.Decimal `json:"feeAmount"`
+	NetAmount    decimal.Decimal `json:"netAmount"`
+	Overdue      bool            `json:"overdue"`
+}
+
+// SalesQueryRepository holds the read-only queries of the sales and receivables screens.
+// An empty company covers every company.
+type SalesQueryRepository interface {
+	// ListAgenda returns the unpaid installments summed by expected day and connection, oldest first.
+	ListAgenda(ctx context.Context, companyID, connectionID string) ([]AgendaEntry, error)
+	// ListSales returns one page of sales, newest first, and the totals of the filter.
+	ListSales(ctx context.Context, filter SaleListFilter) ([]SaleView, *SalesTotals, error)
+	// GetSale returns ErrSaleNotFound when the sale is not of the company.
+	GetSale(ctx context.Context, companyID, id string) (*SaleDetail, error)
+}
