@@ -46,6 +46,7 @@ services:
       - MIDAZ_LEDGER_ID=01948df2-0000-7000-8000-000000000002
       - OPENFINANCE_PLUGIN_URL=${OPENFINANCE_PLUGIN_URL:-http://host.docker.internal:8085}
       - INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN (same value as in the Open Finance plugin and the Arcv reconciler)}
+      - GATEWAY_API_TOKEN=${GATEWAY_API_TOKEN:-}
       - SYNC_INTERVAL_MINUTES=60
       - WORKER_BATCH_LIMIT=500
       - SALES_SYNC_ENABLED=true

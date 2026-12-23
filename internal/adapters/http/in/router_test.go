@@ -33,15 +33,19 @@ func (m *MockRepo) FindReceivablesAccountByID(ctx context.Context, id string) (*
 func (m *MockRepo) FindReceivablesAccountByAlias(ctx context.Context, alias string) (*domain.ReceivablesAccount, error) {
 	return nil, nil
 }
-func (m *MockRepo) ListReceivablesAccounts(ctx context.Context) ([]domain.ReceivablesAccount, error) {
-	args := m.Called(ctx)
+func (m *MockRepo) ListReceivablesAccounts(ctx context.Context, companyID string) ([]domain.ReceivablesAccount, error) {
+	args := m.Called(ctx, companyID)
 	return args.Get(0).([]domain.ReceivablesAccount), args.Error(1)
 }
 func (m *MockRepo) CreateAcquirerConnection(ctx context.Context, conn *domain.AcquirerConnection) error {
 	return nil
 }
 func (m *MockRepo) FindAcquirerConnectionByID(ctx context.Context, id string) (*domain.AcquirerConnection, error) {
-	return nil, nil
+	args := m.Called(ctx, id)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*domain.AcquirerConnection), args.Error(1)
 }
 func (m *MockRepo) ListConnectionsByAccountID(ctx context.Context, accountID string) ([]domain.AcquirerConnection, error) {
 	args := m.Called(ctx, accountID)
@@ -62,7 +66,7 @@ func (m *MockRepo) SaveSaleWithInstallments(ctx context.Context, sale *domain.Sa
 func (m *MockRepo) FindSaleByNSU(ctx context.Context, connectionID, nsu string) (*domain.Sale, error) {
 	return nil, nil
 }
-func (m *MockRepo) FindInstallmentByReceivableCode(ctx context.Context, acquirer domain.AcquirerType, nsu string, installmentNumber int) (*domain.Installment, error) {
+func (m *MockRepo) FindInstallmentByReceivableCode(ctx context.Context, connectionID string, acquirer domain.AcquirerType, nsu string, installmentNumber int) (*domain.Installment, error) {
 	return nil, nil
 }
 func (m *MockRepo) UpdateInstallmentFundingTxID(ctx context.Context, installmentID, txID string) error {
@@ -86,8 +90,11 @@ type MockMidazClient struct {
 func (m *MockMidazClient) EnsureAcquirerInternalAccount(ctx context.Context, organizationID, ledgerID string, acquirer domain.AcquirerType) (string, error) {
 	return "", nil
 }
-func (m *MockMidazClient) CreateAccount(ctx context.Context, organizationID, ledgerID, alias, name, accountType string, parentAccountID *string) (string, error) {
+func (m *MockMidazClient) CreateAccount(ctx context.Context, organizationID, ledgerID, alias, name, accountType string, parentAccountID *string, companyID string) (string, error) {
 	return "", nil
+}
+func (m *MockMidazClient) FindAccount(ctx context.Context, organizationID, ledgerID, idOrAlias string) (*domain.MidazAccount, error) {
+	return nil, nil
 }
 func (m *MockMidazClient) CheckAccountExists(ctx context.Context, organizationID, ledgerID, alias string) (bool, error) {
 	return false, nil
@@ -112,7 +119,7 @@ func TestRouter_HealthAndManifest(t *testing.T) {
 	accountHandler := NewAccountHandler(cfg, repo, nil, nil, nil)
 	connectionHandler := NewConnectionHandler(cfg, repo, nil, nil, nil, nil)
 
-	app := NewRouter(manifestHandler, accountHandler, connectionHandler, nil, nil, "")
+	app := NewRouter(manifestHandler, accountHandler, connectionHandler, nil, nil, "s3cret", testGatewayToken)
 
 	t.Run("GET /health", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -154,22 +161,24 @@ func TestRouter_AccountEndpoints(t *testing.T) {
 	accountHandler := NewAccountHandler(cfg, repo, nil, nil, midazClient)
 	connectionHandler := NewConnectionHandler(cfg, repo, nil, nil, nil, nil)
 
-	app := NewRouter(manifestHandler, accountHandler, connectionHandler, nil, nil, "")
+	app := NewRouter(manifestHandler, accountHandler, connectionHandler, nil, nil, "s3cret", testGatewayToken)
 
 	t.Run("GET /v1/external-accounts is not exposed (Midaz owns @external/BRL)", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/v1/external-accounts", nil)
+		req.Header.Set("Authorization", "Bearer s3cret")
 		resp, err := app.Test(req)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 
 	t.Run("GET /v1/accounts/receivables - List", func(t *testing.T) {
-		repo.On("ListReceivablesAccounts", mock.Anything).
+		repo.On("ListReceivablesAccounts", mock.Anything, "").
 			Return([]domain.ReceivablesAccount{
 				{ID: "acc_1", AccountAlias: "@m1/receivables", Name: "Merchant 1"},
 			}, nil)
 
 		req := httptest.NewRequest(http.MethodGet, "/v1/accounts/receivables", nil)
+		req.Header.Set("Authorization", "Bearer s3cret")
 		resp, err := app.Test(req)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -180,6 +189,7 @@ func TestRouter_AccountEndpoints(t *testing.T) {
 			Return(&domain.ReceivablesAccount{ID: "acc_1", AccountAlias: "@m1/receivables"}, nil)
 
 		req := httptest.NewRequest(http.MethodGet, "/v1/accounts/receivables/acc_1", nil)
+		req.Header.Set("Authorization", "Bearer s3cret")
 		resp, err := app.Test(req)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -190,6 +200,7 @@ func TestRouter_AccountEndpoints(t *testing.T) {
 			Return(nil, nil)
 
 		req := httptest.NewRequest(http.MethodGet, "/v1/accounts/receivables/missing", nil)
+		req.Header.Set("Authorization", "Bearer s3cret")
 		resp, err := app.Test(req)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
@@ -215,7 +226,7 @@ func TestRouter_InternalSettlementEndpoint(t *testing.T) {
 	})
 
 	t.Run("closed when no token is configured", func(t *testing.T) {
-		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "")
+		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "", "")
 		req := httptest.NewRequest(http.MethodPost, "/v1/internal/settlements", bytes.NewBuffer(body))
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := app.Test(req)
@@ -224,7 +235,7 @@ func TestRouter_InternalSettlementEndpoint(t *testing.T) {
 	})
 
 	t.Run("rejects wrong token", func(t *testing.T) {
-		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "s3cret")
+		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "s3cret", testGatewayToken)
 		req := httptest.NewRequest(http.MethodPost, "/v1/internal/settlements", bytes.NewBuffer(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer wrong")
@@ -234,7 +245,7 @@ func TestRouter_InternalSettlementEndpoint(t *testing.T) {
 	})
 
 	t.Run("accepts valid token", func(t *testing.T) {
-		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "s3cret")
+		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "s3cret", testGatewayToken)
 		req := httptest.NewRequest(http.MethodPost, "/v1/internal/settlements", bytes.NewBuffer(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer s3cret")
@@ -245,8 +256,9 @@ func TestRouter_InternalSettlementEndpoint(t *testing.T) {
 	})
 
 	t.Run("webhook route for the reconciliation engine no longer exists", func(t *testing.T) {
-		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "s3cret")
+		app := NewRouter(manifestHandler, accountHandler, connectionHandler, settlementHandler, nil, "s3cret", testGatewayToken)
 		req := httptest.NewRequest(http.MethodPost, "/v1/webhooks/matcher", bytes.NewBuffer([]byte("{}")))
+		req.Header.Set("Authorization", "Bearer s3cret")
 		resp, err := app.Test(req)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)

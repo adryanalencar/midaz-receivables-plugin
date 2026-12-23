@@ -65,7 +65,7 @@ func (c *MidazClient) EnsureAcquirerInternalAccount(ctx context.Context, organiz
 	}
 
 	name := fmt.Sprintf("%s Acquirer Liquidity Account", acquirer)
-	if _, err := c.CreateAccount(ctx, organizationID, ledgerID, alias, name, "deposit", nil); err != nil {
+	if _, err := c.CreateAccount(ctx, organizationID, ledgerID, alias, name, "deposit", nil, ""); err != nil {
 		return "", err
 	}
 
@@ -97,51 +97,97 @@ func (c *MidazClient) CheckAccountExists(ctx context.Context, organizationID, le
 // accounts (@external/<ASSET>) are not reachable by alias and have their own route,
 // GET /accounts/external/{asset}.
 func (c *MidazClient) getAccountByAlias(ctx context.Context, organizationID, ledgerID, alias string) (int, string, []byte, error) {
-	base := fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/accounts", c.cfg.MidazOnboardingURL, organizationID, ledgerID)
-
-	var endpoint string
+	path := "/alias/" + url.PathEscape(alias)
 	if asset, ok := strings.CutPrefix(alias, externalAliasPrefix); ok {
-		endpoint = base + "/external/" + url.PathEscape(asset)
-	} else {
-		endpoint = base + "/alias/" + url.PathEscape(alias)
+		path = "/external/" + url.PathEscape(asset)
 	}
+
+	status, body, err := c.getAccount(ctx, organizationID, ledgerID, path)
+	if err != nil {
+		return 0, "", nil, err
+	}
+
+	var acc struct {
+		ID string `json:"id"`
+	}
+	if status == http.StatusOK {
+		_ = json.Unmarshal(body, &acc)
+	}
+
+	return status, acc.ID, body, nil
+}
+
+// getAccount reads one account; path is what follows /accounts.
+func (c *MidazClient) getAccount(ctx context.Context, organizationID, ledgerID, path string) (int, []byte, error) {
+	endpoint := fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/accounts%s", c.cfg.MidazOnboardingURL, organizationID, ledgerID, path)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return 0, "", nil, err
+		return 0, nil, err
 	}
 	c.setHeaders(req)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return 0, "", nil, err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
-	var acc struct {
-		ID string `json:"id"`
+	body, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, body, err
+}
+
+// FindAccount retrieves an account by id or by alias. Returns nil when it does not exist.
+func (c *MidazClient) FindAccount(ctx context.Context, organizationID, ledgerID, idOrAlias string) (*domain.MidazAccount, error) {
+	var status int
+	var body []byte
+	var err error
+	_, parseErr := uuid.Parse(idOrAlias)
+	byID := parseErr == nil
+	if byID {
+		status, body, err = c.getAccount(ctx, organizationID, ledgerID, "/"+url.PathEscape(idOrAlias))
+	} else {
+		status, _, body, err = c.getAccountByAlias(ctx, organizationID, ledgerID, idOrAlias)
 	}
-	if resp.StatusCode == http.StatusOK {
-		_ = json.Unmarshal(body, &acc)
+	if err != nil {
+		return nil, fmt.Errorf("midaz: find account request failed: %w", err)
 	}
 
-	return resp.StatusCode, acc.ID, body, nil
+	switch status {
+	case http.StatusOK:
+		var acc domain.MidazAccount
+		if err := json.Unmarshal(body, &acc); err != nil {
+			return nil, fmt.Errorf("midaz: invalid account response: %w", err)
+		}
+		if !byID { // Midaz omits the metadata when reading by alias
+			if _, err := uuid.Parse(acc.ID); err != nil {
+				return nil, fmt.Errorf("midaz: account %s has an invalid id: %w", idOrAlias, err)
+			}
+			return c.FindAccount(ctx, organizationID, ledgerID, acc.ID)
+		}
+		return &acc, nil
+	case http.StatusNotFound:
+		return nil, nil
+	}
+
+	return nil, fmt.Errorf("midaz: unexpected find account status HTTP %d: %s", status, string(body))
 }
 
 // CreateAccount provisions an account in Midaz, supporting native parentAccountId hierarchy.
-func (c *MidazClient) CreateAccount(ctx context.Context, organizationID, ledgerID, alias, name, accountType string, parentAccountID *string) (string, error) {
+func (c *MidazClient) CreateAccount(ctx context.Context, organizationID, ledgerID, alias, name, accountType string, parentAccountID *string, companyID string) (string, error) {
 	url := fmt.Sprintf("%s/v1/organizations/%s/ledgers/%s/accounts",
 		c.cfg.MidazOnboardingURL, organizationID, ledgerID)
 
+	metadata := map[string]string{"source": "midaz-plugin-receivables"}
+	if companyID != "" {
+		metadata[domain.MetadataCompanyID] = companyID
+	}
 	payload := map[string]any{
 		"name":      name,
 		"assetCode": "BRL",
 		"type":      accountType,
 		"alias":     alias,
-		"metadata": map[string]string{
-			"source": "midaz-plugin-receivables",
-		},
+		"metadata":  metadata,
 	}
 	if parentAccountID != nil && *parentAccountID != "" {
 		payload["parentAccountId"] = *parentAccountID

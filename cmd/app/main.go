@@ -148,6 +148,7 @@ func main() {
 		settlementHandler,
 		acquirerWebhookHandler,
 		cfg.InternalAPIToken,
+		cfg.GatewayAPIToken,
 	)
 
 	httpIn.RegisterSaleReversalRoutes(router, httpIn.NewSaleReversalHandler(cfg, reverseSaleHandler))

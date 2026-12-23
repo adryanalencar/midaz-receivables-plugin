@@ -35,9 +35,9 @@ func installment(nsu string, status domain.InstallmentStatus, reconciliationID, 
 // finish the bookkeeping, not post the remaining installment as a second deposit.
 func TestSettle_ResumesPartialFollowUpWithoutPostingAgain(t *testing.T) {
 	repo, midaz, notifier := new(MockRepository), new(MockMidazClient), new(MockOpenFinanceNotifier)
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "A", 1).
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "A", 1).
 		Return(installment("A", domain.InstallmentStatusReconciled, "group-1", "MIDAZ-1"), nil)
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "B", 1).
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "B", 1).
 		Return(installment("B", domain.InstallmentStatusPendingSettlement, "", ""), nil)
 	repo.On("FindReceivablesAccountByID", mock.Anything, "acc").Return(&domain.ReceivablesAccount{ID: "acc", AccountAlias: "@rec"}, nil)
 	repo.On("MarkInstallmentReconciled", mock.Anything, "inst_B", "MIDAZ-1", "group-1", mock.Anything).Return(nil).Once()
@@ -63,9 +63,9 @@ func TestSettle_ConflictsCommitNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo, midaz := new(MockRepository), new(MockMidazClient)
-			repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "A", 1).
+			repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "A", 1).
 				Return(installment("A", domain.InstallmentStatusPendingSettlement, "", ""), nil)
-			repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "B", 1).Return(second, nil)
+			repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "B", 1).Return(second, nil)
 			repo.On("FindReceivablesAccountByID", mock.Anything, "acc").Return(&domain.ReceivablesAccount{ID: "acc", AccountAlias: "@rec"}, nil)
 
 			_, err := NewSettleMatchedReceivableHandler(repo, midaz).Settle(context.Background(), settleInput("REC-SUMUP-A-1", "REC-SUMUP-B-1"))
@@ -78,7 +78,7 @@ func TestSettle_ConflictsCommitNothing(t *testing.T) {
 
 func TestSettle_RejectsAmountsThatDoNotAddUp(t *testing.T) {
 	repo, midaz := new(MockRepository), new(MockMidazClient)
-	repo.On("FindInstallmentByReceivableCode", mock.Anything, domain.AcquirerSumUp, "A", 1).
+	repo.On("FindInstallmentByReceivableCode", mock.Anything, mock.Anything, domain.AcquirerSumUp, "A", 1).
 		Return(installment("A", domain.InstallmentStatusPendingSettlement, "", ""), nil)
 	repo.On("FindReceivablesAccountByID", mock.Anything, "acc").Return(&domain.ReceivablesAccount{ID: "acc", AccountAlias: "@rec"}, nil)
 	in := settleInput("REC-SUMUP-A-1")

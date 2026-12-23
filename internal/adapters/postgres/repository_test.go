@@ -28,13 +28,14 @@ func TestCreateReceivablesAccount(t *testing.T) {
 		CheckingAccountAlias: "@merchant_alpha_of_sicredi",
 		Name:                 "Receivables - Merchant Alpha",
 		Status:               "ACTIVE",
+		CompanyID:            "11111111-1111-4111-8111-111111111111",
 	}
 
 	mock.ExpectExec("INSERT INTO receivables_accounts").
 		WithArgs(
 			account.ID, account.OrganizationID, account.LedgerID, account.MidazAccountID, account.ParentAccountID,
 			nil, account.AccountAlias, nil, nil, account.CheckingAccountAlias,
-			account.Name, account.Status, sqlmock.AnyArg(), sqlmock.AnyArg(),
+			account.Name, account.Status, sqlmock.AnyArg(), sqlmock.AnyArg(), account.CompanyID,
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
@@ -54,11 +55,11 @@ func TestFindReceivablesAccountByID(t *testing.T) {
 	rows := sqlmock.NewRows([]string{
 		"id", "organization_id", "ledger_id", "midaz_account_id", "parent_account_id",
 		"mother_account_alias", "account_alias", "mdr_revenue_account_alias", "fee_account_alias", "checking_account_alias",
-		"name", "status", "created_at", "updated_at",
+		"name", "status", "created_at", "updated_at", "company_id",
 	}).AddRow(
 		"acc-001", "org-001", "led-001", "mid-acc-001", nil,
 		nil, "@merchant_alpha_receivables", "@merchant_alpha_receivables_mdr", "@merchant_alpha_receivables_fees", "@merchant_alpha_of_sicredi",
-		"Receivables - Alpha", "ACTIVE", now, now,
+		"Receivables - Alpha", "ACTIVE", now, now, nil,
 	)
 
 	mock.ExpectQuery("SELECT (.+) FROM receivables_accounts WHERE id = \\$1").
@@ -324,4 +325,58 @@ func TestUpdateInstallmentFundingTxID(t *testing.T) {
 		WithArgs("missing", "fund-tx").
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	assert.ErrorIs(t, repo.UpdateInstallmentFundingTxID(context.Background(), "missing", "fund-tx"), ErrInstallmentNotFound)
+}
+
+const companyA = "aaaaaaaa-0000-4000-8000-000000000001"
+
+func TestListReceivablesAccounts_FiltersByCompany(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	mock.ExpectQuery("FROM receivables_accounts WHERE company_id = \\$1").WithArgs(companyA).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectQuery("FROM receivables_accounts ORDER BY").WithArgs().
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	repo := NewRepository(db)
+	_, err = repo.ListReceivablesAccounts(context.Background(), companyA)
+	require.NoError(t, err)
+	_, err = repo.ListReceivablesAccounts(context.Background(), "")
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestGetReceivablesCalendar_FiltersByCompany(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	mock.ExpectQuery("receivables_account_id = \\$1 AND receivables_account_id IN \\(SELECT id FROM receivables_accounts WHERE company_id = \\$2\\)").
+		WithArgs("acc-001", companyA, 100, 0).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	_, err = NewRepository(db).GetReceivablesCalendar(context.Background(), domain.CalendarFilter{ReceivablesAccountID: "acc-001", CompanyID: companyA})
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestFindInstallmentByReceivableCode_RefusesAmbiguousCode(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	now := time.Now().UTC()
+	rows := sqlmock.NewRows([]string{
+		"id", "sale_id", "connection_id", "receivables_account_id", "acquirer", "nsu", "installment_number",
+		"gross_amount", "mdr_fee", "net_amount", "expected_settlement_date", "actual_settlement_date", "status",
+		"midaz_receivable_tx_id", "midaz_settlement_tx_id", "reconciliation_id", "created_at", "updated_at",
+	})
+	for _, conn := range []string{"conn-a", "conn-b"} {
+		rows.AddRow("i-"+conn, "s-"+conn, conn, "acc-"+conn, "SUMUP", "1", 1, "100", "3", "97", now, nil, "PENDING_SETTLEMENT", nil, nil, nil, now, now)
+	}
+	mock.ExpectQuery("FROM receivables_installments").WithArgs("SUMUP", "1", 1, "").WillReturnRows(rows)
+
+	_, err = NewRepository(db).FindInstallmentByReceivableCode(context.Background(), "", domain.AcquirerSumUp, "1", 1)
+	assert.ErrorIs(t, err, domain.ErrInstallmentAmbiguous)
 }

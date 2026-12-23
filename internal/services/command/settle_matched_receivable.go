@@ -110,12 +110,15 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 	alreadyReconciled := 0
 
 	for _, item := range input.Items {
-		acquirer, nsu, installmentNum, err := domain.ParseDeterministicReceivableCode(item.ReceivableCode)
+		ref, err := domain.ParseDeterministicReceivableCode(item.ReceivableCode)
 		if err != nil {
 			return nil, fmt.Errorf("%w: failed parsing receivable code %s: %w", ErrSettlementConflict, item.ReceivableCode, err)
 		}
 
-		inst, err := h.repo.FindInstallmentByReceivableCode(ctx, acquirer, nsu, installmentNum)
+		inst, err := h.repo.FindInstallmentByReceivableCode(ctx, ref.ConnectionID, ref.Acquirer, ref.NSU, ref.InstallmentNumber)
+		if errors.Is(err, domain.ErrInstallmentNotFound) || errors.Is(err, domain.ErrInstallmentAmbiguous) {
+			return nil, fmt.Errorf("%w: %s: %w", ErrSettlementConflict, item.ReceivableCode, err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("settle_matched_receivable: database query failed: %w", err)
 		}
@@ -150,6 +153,9 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 		}
 		if acc == nil {
 			return nil, fmt.Errorf("settle_matched_receivable: parent receivables account %s not found", inst.ReceivablesAccountID)
+		}
+		if parentAccount != nil && parentAccount.CompanyID != acc.CompanyID {
+			return nil, fmt.Errorf("%w: the receivables belong to different companies", ErrSettlementConflict)
 		}
 		parentAccount = acc
 

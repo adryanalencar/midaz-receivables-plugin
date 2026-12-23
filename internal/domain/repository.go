@@ -7,6 +7,7 @@ import (
 
 // CalendarFilter specifies query options for retrieving installment schedules.
 type CalendarFilter struct {
+	CompanyID            string // Optional: only accounts of this company
 	ReceivablesAccountID string // Optional: empty lists installments across all receivables accounts
 	Acquirer             *AcquirerType
 	Status               *InstallmentStatus
@@ -22,7 +23,8 @@ type IReceivablesRepository interface {
 	CreateReceivablesAccount(ctx context.Context, account *ReceivablesAccount) error
 	FindReceivablesAccountByID(ctx context.Context, id string) (*ReceivablesAccount, error)
 	FindReceivablesAccountByAlias(ctx context.Context, alias string) (*ReceivablesAccount, error)
-	ListReceivablesAccounts(ctx context.Context) ([]ReceivablesAccount, error)
+	// ListReceivablesAccounts lists the accounts of a company, or every account when companyID is empty.
+	ListReceivablesAccounts(ctx context.Context, companyID string) ([]ReceivablesAccount, error)
 
 	// AcquirerConnection operations
 	CreateAcquirerConnection(ctx context.Context, conn *AcquirerConnection) error
@@ -35,7 +37,10 @@ type IReceivablesRepository interface {
 	// Sales & Installments operations
 	SaveSaleWithInstallments(ctx context.Context, sale *Sale) error
 	FindSaleByNSU(ctx context.Context, connectionID, nsu string) (*Sale, error)
-	FindInstallmentByReceivableCode(ctx context.Context, acquirer AcquirerType, nsu string, installmentNumber int) (*Installment, error)
+	// FindInstallmentByReceivableCode looks an installment up. The NSU is only unique inside a connection:
+	// an empty connectionID (codes issued before the connection was part of them) returns
+	// ErrInstallmentAmbiguous when more than one connection has it.
+	FindInstallmentByReceivableCode(ctx context.Context, connectionID string, acquirer AcquirerType, nsu string, installmentNumber int) (*Installment, error)
 	UpdateInstallmentFundingTxID(ctx context.Context, installmentID, txID string) error
 	UpdateInstallmentReceivableTxID(ctx context.Context, installmentID, txID string) error
 	MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, reconciliationID string, settlementDate time.Time) error

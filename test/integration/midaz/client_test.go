@@ -57,7 +57,7 @@ func TestClient_CreateAccountAndSubAccount(t *testing.T) {
 	ctx := context.Background()
 
 	parentAlias := uniq("@receivables")
-	parentID, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, parentAlias, "Receivables", "deposit", nil)
+	parentID, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, parentAlias, "Receivables", "deposit", nil, "")
 	if err != nil {
 		t.Fatalf("create parent: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestClient_CreateAccountAndSubAccount(t *testing.T) {
 	}
 
 	childAlias := uniq("@receivables_sumup")
-	childID, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, childAlias, "Receivables SumUp", "deposit", &parentID)
+	childID, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, childAlias, "Receivables SumUp", "deposit", &parentID, "")
 	if err != nil {
 		t.Fatalf("create sub-account: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestClient_CreateAccountAndSubAccount(t *testing.T) {
 	}
 
 	t.Run("creating again is not an error", func(t *testing.T) {
-		if _, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, childAlias, "again", "deposit", &parentID); err != nil {
+		if _, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, childAlias, "again", "deposit", &parentID, ""); err != nil {
 			t.Fatalf("duplicate create: %v", err)
 		}
 	})
@@ -256,5 +256,31 @@ func TestClient_MultiSourceNto1(t *testing.T) {
 		if !seen[rid] {
 			t.Errorf("leg metadata receivable_id=%s was not sent to Midaz (operations lose per-receivable traceability)", rid)
 		}
+	}
+}
+
+// Ownership is checked on the metadata, which Midaz omits from GET /accounts/alias/{alias}.
+func TestClient_FindAccountBringsMetadata(t *testing.T) {
+	l := NewLedger(t)
+	c := newClient(l)
+	ctx := context.Background()
+
+	alias, company := uniq("@receivables"), uuid.NewString()
+	id, err := c.CreateAccount(ctx, l.OrgID, l.LedgerID, alias, "Receivables", "deposit", nil, company)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, ref := range []string{alias, id} {
+		acc, err := c.FindAccount(ctx, l.OrgID, l.LedgerID, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !acc.OwnedBy(company) || acc.OwnedBy(uuid.NewString()) {
+			t.Fatalf("%s: wrong owner in metadata: %+v", ref, acc)
+		}
+	}
+	if acc, err := c.FindAccount(ctx, l.OrgID, l.LedgerID, "@does_not_exist"); err != nil || acc != nil {
+		t.Fatalf("missing alias: want nil,nil got %+v,%v", acc, err)
 	}
 }
