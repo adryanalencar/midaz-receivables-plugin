@@ -59,9 +59,7 @@ func (h *AccountHandler) CreateAccount(c *fiber.Ctx) error {
 
 	acc, err := h.createHandler.Execute(c.Context(), input)
 	if err != nil {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+		return fail(c, err, fiber.StatusUnprocessableEntity)
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(acc)
@@ -71,9 +69,7 @@ func (h *AccountHandler) CreateAccount(c *fiber.Ctx) error {
 func (h *AccountHandler) ListAccounts(c *fiber.Ctx) error {
 	accounts, err := h.repo.ListReceivablesAccounts(c.Context(), callerCompany(c))
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+		return queryError(c, err)
 	}
 
 	if accounts == nil {
@@ -88,9 +84,7 @@ func (h *AccountHandler) GetAccount(c *fiber.Ctx) error {
 	id := c.Params("id")
 	acc, err := h.repo.FindReceivablesAccountByID(c.Context(), id)
 	if err != nil && !errors.Is(err, domain.ErrAccountNotFound) {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+		return queryError(c, err)
 	}
 	if acc == nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
@@ -117,10 +111,9 @@ func (h *AccountHandler) GetCalendar(c *fiber.Ctx) error {
 		}
 	}
 
-	var status *domain.InstallmentStatus
-	if stStr := c.Query("status"); stStr != "" {
-		st := domain.InstallmentStatus(strings.ToUpper(stStr))
-		status = &st
+	status, ok := queryInstallmentStatus(c)
+	if !ok {
+		return badRequest(c, "unknown status")
 	}
 
 	var acquirer *domain.AcquirerType
@@ -142,9 +135,7 @@ func (h *AccountHandler) GetCalendar(c *fiber.Ctx) error {
 		Offset:               offset,
 	})
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+		return queryError(c, err)
 	}
 
 	return c.Status(fiber.StatusOK).JSON(installments)

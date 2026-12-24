@@ -20,6 +20,16 @@ const (
 	InstallmentStatusOverdue           InstallmentStatus = "OVERDUE"
 )
 
+// Valid reports whether s is a known status.
+func (s InstallmentStatus) Valid() bool {
+	switch s {
+	case InstallmentStatusPendingSettlement, InstallmentStatusReconciled, InstallmentStatusCancelled,
+		InstallmentStatusChargeback, InstallmentStatusOverdue:
+		return true
+	}
+	return false
+}
+
 // Sale represents a confirmed card sale captured by an acquirer.
 type Sale struct {
 	ID                   string          `json:"id"`

@@ -46,10 +46,29 @@ func NewMidazClient(cfg *bootstrap.Config, httpClient *http.Client) *MidazClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
+	watched := *httpClient
+	watched.Transport = availability{next: httpClient.Transport}
 	return &MidazClient{
 		cfg:        cfg,
-		httpClient: httpClient,
+		httpClient: &watched,
 	}
+}
+
+// availability turns the 5xx answers of Midaz into domain.ErrMidazUnavailable.
+type availability struct{ next http.RoundTripper }
+
+func (a availability) RoundTrip(req *http.Request) (*http.Response, error) {
+	next := a.next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	resp, err := next.RoundTrip(req)
+	if err != nil || resp.StatusCode < http.StatusInternalServerError {
+		return resp, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	return nil, fmt.Errorf("%w (HTTP %d): %s", domain.ErrMidazUnavailable, resp.StatusCode, body)
 }
 
 // EnsureAcquirerInternalAccount verifies or provisions the internal liquidity account (e.g. @acquirer_sumup) in Midaz.

@@ -39,7 +39,7 @@ func NewRouter(
 	app.Get("/api/manifest", manifestHandler.GetManifest)
 
 	// API v1 Group
-	v1 := app.Group("/v1")
+	v1 := app.Group("/v1", refuseNUL)
 
 	// Internal endpoints for the external reconciler (shared-token protected)
 	internal := v1.Group("/internal", RequireInternalToken(internalAPIToken))

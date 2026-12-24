@@ -40,10 +40,6 @@ func badRequest(c *fiber.Ctx, message string) error {
 	return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": message})
 }
 
-func queryError(c *fiber.Ctx, err error) error {
-	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
-}
-
 // ListAgenda returns the unpaid installments by expected day and connection. Query params: connectionId.
 func (h *SalesHandler) ListAgenda(c *fiber.Ctx) error {
 	connectionID, ok := queryUUID(c, "connectionId")
@@ -147,4 +143,14 @@ func queryUUID(c *fiber.Ctx, name string) (string, bool) {
 	}
 	id, err := uuid.Parse(value)
 	return id.String(), err == nil
+}
+
+// queryInstallmentStatus returns the optional status parameter, and false when there is no such status.
+func queryInstallmentStatus(c *fiber.Ctx) (*domain.InstallmentStatus, bool) {
+	value := strings.TrimSpace(c.Query("status"))
+	if value == "" {
+		return nil, true
+	}
+	status := domain.InstallmentStatus(strings.ToUpper(value))
+	return &status, status.Valid()
 }

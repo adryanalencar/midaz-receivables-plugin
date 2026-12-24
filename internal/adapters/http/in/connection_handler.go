@@ -73,9 +73,7 @@ func (h *ConnectionHandler) CreateConnection(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 	}
 	if err != nil {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+		return fail(c, err, fiber.StatusUnprocessableEntity)
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(conn)
@@ -89,7 +87,7 @@ func (h *ConnectionHandler) ListOverviews(c *fiber.Ctx) error {
 
 	items, err := h.repo.ListConnectionOverviews(c.Context(), callerCompany(c))
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return queryError(c, err)
 	}
 
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{"items": items, "count": len(items)})
@@ -130,7 +128,7 @@ func credentialsChanged(c *fiber.Ctx, err error) error {
 	case errors.Is(err, domain.ErrConnectionNotFound):
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
 	case err != nil:
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, err, fiber.StatusUnprocessableEntity)
 	}
 
 	return c.SendStatus(fiber.StatusNoContent)
@@ -173,9 +171,7 @@ func (h *ConnectionHandler) ListConnections(c *fiber.Ctx) error {
 	accountID := c.Params("id")
 	connections, err := h.repo.ListConnectionsByAccountID(c.Context(), accountID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+		return queryError(c, err)
 	}
 
 	return c.Status(fiber.StatusOK).JSON(connections)
@@ -212,7 +208,8 @@ func (h *ConnectionHandler) SyncConnection(c *fiber.Ctx) error {
 		case result == nil:
 			status = fiber.StatusInternalServerError
 		}
-		body := fiber.Map{"error": err.Error(), "connection_id": connID}
+		status, message := failure(c, err, status)
+		body := fiber.Map{"error": message, "connection_id": connID}
 		if result != nil {
 			body["result"] = result
 		}
@@ -275,7 +272,8 @@ func (h *ConnectionHandler) ImportAditumEdi(c *fiber.Ctx) error {
 			errors.Is(err, command.ErrEdiHasErrors):
 			status = fiber.StatusUnprocessableEntity
 		}
-		body := fiber.Map{"error": err.Error(), "connection_id": connID}
+		status, message := failure(c, err, status)
+		body := fiber.Map{"error": message, "connection_id": connID}
 		if result != nil {
 			body["result"] = result
 		}
