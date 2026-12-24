@@ -20,6 +20,7 @@
 | `GET` | `/v1/agenda?connectionId=` | Unpaid installments summed by expected day and connection, overdue ones included | Bearer / API Key |
 | `GET` | `/v1/sales?connectionId=&status=&nsu=&from=&to=&limit=&offset=` | Sales, newest first, with the totals of the filter. `status`: `OPEN`, `OVERDUE`, `SETTLED`, `CANCELLED`, `CHARGEBACK` | Bearer / API Key |
 | `GET` | `/v1/sales/:id` | A sale with its installments | Bearer / API Key |
+| `GET` | `/v1/reports/sales?connectionId=&from=&to=` | Sales summed by month, connection, payment method, brand and number of installments, with the fee charged and `agreedFeeAmount`, what the current agreed rates give (`null` when they lack that kind). Reversed sales are counted apart | Bearer / API Key |
 | `GET` | `/v1/accounts/receivables/:id/calendar` | Retrieves future receivables calendar and settlements | Bearer / API Key |
 | `POST` | `/v1/webhooks/sumup/:connection_id` | Inbound webhook for SumUp events (HMAC signed) | Webhook Signature |
 | `POST` | `/v1/webhooks/pagbank/:connection_id` | Inbound webhook for PagBank events | Webhook Token |

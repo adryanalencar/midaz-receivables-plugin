@@ -34,6 +34,11 @@ func (s *salesRepoStub) ListSales(_ context.Context, filter domain.SaleListFilte
 	return []domain.SaleView{}, &domain.SalesTotals{}, nil
 }
 
+func (s *salesRepoStub) ReportSales(_ context.Context, filter domain.SalesReportFilter) ([]domain.SalesSlice, error) {
+	s.company = filter.CompanyID
+	return []domain.SalesSlice{}, nil
+}
+
 func (s *salesRepoStub) GetSale(_ context.Context, companyID, id string) (*domain.SaleDetail, error) {
 	if id != saleA || (companyID != "" && companyID != companyA) {
 		return nil, domain.ErrSaleNotFound
@@ -50,7 +55,7 @@ func salesApp(repo domain.SalesQueryRepository) *fiber.App {
 func TestSalesRoutesAreLimitedToTheCompany(t *testing.T) {
 	repo := &salesRepoStub{}
 	app := salesApp(repo)
-	for _, path := range []string{"/v1/agenda", "/v1/sales"} {
+	for _, path := range []string{"/v1/agenda", "/v1/sales", "/v1/reports/sales"} {
 		status, _ := call(t, app, http.MethodGet, path, "", "")
 		assert.Equal(t, fiber.StatusUnauthorized, status, path)
 

@@ -27,6 +27,7 @@ func RegisterSalesRoutes(app *fiber.App, h *SalesHandler) {
 	app.Get("/v1/agenda", h.ready, h.ListAgenda)
 	app.Get("/v1/sales", h.ready, h.ListSales)
 	app.Get("/v1/sales/:id", h.ready, h.GetSale)
+	app.Get("/v1/reports/sales", h.ready, h.ReportSales)
 }
 
 func (h *SalesHandler) ready(c *fiber.Ctx) error {
@@ -71,14 +72,8 @@ func (h *SalesHandler) ListSales(c *fiber.Ctx) error {
 			filter.Statuses = append(filter.Statuses, status)
 		}
 	}
-	for name, target := range map[string]**time.Time{"from": &filter.From, "to": &filter.To} {
-		if raw := strings.TrimSpace(c.Query(name)); raw != "" {
-			day, err := time.Parse("2006-01-02", raw)
-			if err != nil {
-				return badRequest(c, name+" must be YYYY-MM-DD")
-			}
-			*target = &day
-		}
+	if name := queryDays(c, &filter.From, &filter.To); name != "" {
+		return badRequest(c, name+" must be YYYY-MM-DD")
 	}
 	for name, target := range map[string]*int{"limit": &filter.Limit, "offset": &filter.Offset} {
 		if raw := c.Query(name); raw != "" {
@@ -95,6 +90,24 @@ func (h *SalesHandler) ListSales(c *fiber.Ctx) error {
 		return queryError(c, err)
 	}
 	return c.JSON(fiber.Map{"items": items, "count": len(items), "total": totals.Count, "totals": totals})
+}
+
+// ReportSales returns the sales summed by month, connection and kind, with the fee charged and the agreed one.
+// Query params: connectionId, from, to (YYYY-MM-DD).
+func (h *SalesHandler) ReportSales(c *fiber.Ctx) error {
+	filter := domain.SalesReportFilter{CompanyID: callerCompany(c)}
+	var ok bool
+	if filter.ConnectionID, ok = queryUUID(c, "connectionId"); !ok {
+		return badRequest(c, "connectionId must be a UUID")
+	}
+	if name := queryDays(c, &filter.From, &filter.To); name != "" {
+		return badRequest(c, name+" must be YYYY-MM-DD")
+	}
+	items, err := h.repo.ReportSales(c.Context(), filter)
+	if err != nil {
+		return queryError(c, err)
+	}
+	return c.JSON(fiber.Map{"items": items})
 }
 
 // ListSaleChanges returns the sales of every company that changed after a position, oldest change first.
@@ -133,6 +146,20 @@ func (h *SalesHandler) GetSale(c *fiber.Ctx) error {
 		return queryError(c, err)
 	}
 	return c.JSON(sale)
+}
+
+// queryDays reads the optional from and to, and returns the name of the one that is not a day.
+func queryDays(c *fiber.Ctx, from, to **time.Time) string {
+	for name, target := range map[string]**time.Time{"from": from, "to": to} {
+		if raw := strings.TrimSpace(c.Query(name)); raw != "" {
+			day, err := time.Parse("2006-01-02", raw)
+			if err != nil {
+				return name
+			}
+			*target = &day
+		}
+	}
+	return ""
 }
 
 // queryUUID returns an optional UUID parameter, and false when it is not one.

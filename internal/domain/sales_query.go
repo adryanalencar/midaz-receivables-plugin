@@ -114,6 +114,30 @@ type AgendaEntry struct {
 	Overdue      bool            `json:"overdue"`
 }
 
+// SalesSlice sums the sales of one kind made in a month through one connection. Reversed ones are only counted.
+type SalesSlice struct {
+	Month             string           `json:"month"` // YYYY-MM
+	ConnectionID      string           `json:"connectionId"`
+	Acquirer          AcquirerType     `json:"acquirer"`
+	PaymentMethod     string           `json:"paymentMethod"`
+	CardBrand         string           `json:"cardBrand"`
+	InstallmentsCount int              `json:"installmentsCount"`
+	FeeEstimated      bool             `json:"feeEstimated"` // the acquirer did not tell the fee, so it is the agreed one
+	Count             int              `json:"count"`
+	GrossAmount       decimal.Decimal  `json:"grossAmount"`
+	FeeAmount         decimal.Decimal  `json:"feeAmount"`
+	AgreedFee         *decimal.Decimal `json:"agreedFeeAmount"` // by the current rates of the connection; nil when they lack this kind
+	ReversedCount     int              `json:"reversedCount"`
+	ReversedAmount    decimal.Decimal  `json:"reversedAmount"` // gross
+}
+
+// SalesReportFilter narrows the report. Empty fields do not.
+type SalesReportFilter struct {
+	CompanyID    string
+	ConnectionID string
+	From, To     *time.Time // days of the sale, both included
+}
+
 // SalesQueryRepository holds the read-only queries of the sales and receivables screens.
 // An empty company covers every company.
 type SalesQueryRepository interface {
@@ -121,6 +145,8 @@ type SalesQueryRepository interface {
 	ListAgenda(ctx context.Context, companyID, connectionID string) ([]AgendaEntry, error)
 	// ListSales returns one page of sales, newest first, and the totals of the filter.
 	ListSales(ctx context.Context, filter SaleListFilter) ([]SaleView, *SalesTotals, error)
+	// ReportSales sums the sales by month, connection and kind, the oldest month first.
+	ReportSales(ctx context.Context, filter SalesReportFilter) ([]SalesSlice, error)
 	// ListSaleChanges returns sales of every company, the ones that changed first first.
 	ListSaleChanges(ctx context.Context, cursor SaleChangeCursor, limit int) ([]SaleChange, error)
 	// GetSale returns ErrSaleNotFound when the sale is not of the company.

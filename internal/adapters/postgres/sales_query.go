@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -168,6 +169,59 @@ func (r *Repository) ListSales(ctx context.Context, filter domain.SaleListFilter
 		items = append(items, *s)
 	}
 	return items, &t, rows.Err()
+}
+
+// ReportSales sums the sales by month, connection and kind.
+func (r *Repository) ReportSales(ctx context.Context, filter domain.SalesReportFilter) ([]domain.SalesSlice, error) {
+	var from, to sql.NullString
+	if filter.From != nil {
+		from = optional(filter.From.Format("2006-01-02"))
+	}
+	if filter.To != nil {
+		to = optional(filter.To.Format("2006-01-02"))
+	}
+	rows, err := r.db.QueryContext(ctx, salesCTE+`, kinds AS (
+			SELECT to_char(sale_day, 'YYYY-MM') AS month, connection_id, acquirer, payment_method, card_brand, installments_count, fee_estimated,
+			       COUNT(*) FILTER (WHERE NOT reversed) AS count,
+			       COALESCE(SUM(gross_amount) FILTER (WHERE NOT reversed), 0) AS gross,
+			       COALESCE(SUM(total_mdr_fee) FILTER (WHERE NOT reversed), 0) AS fee,
+			       COUNT(*) FILTER (WHERE reversed) AS reversed_count,
+			       COALESCE(SUM(gross_amount) FILTER (WHERE reversed), 0) AS reversed_gross
+			FROM (SELECT *, status IN ('CANCELLED', 'CHARGEBACK') AS reversed FROM sales) s
+			WHERE ($2::uuid IS NULL OR connection_id = $2::uuid)
+			  AND ($3::date IS NULL OR sale_day >= $3::date) AND ($4::date IS NULL OR sale_day <= $4::date)
+			GROUP BY 1, 2, 3, 4, 5, 6, 7
+		)
+		SELECT k.*, c.agreed_rates FROM kinds k JOIN acquirer_connections c ON c.id = k.connection_id
+		ORDER BY k.month, k.connection_id, k.gross DESC, k.payment_method, k.card_brand, k.installments_count, k.fee_estimated`,
+		optional(filter.CompanyID), optional(filter.ConnectionID), from, to)
+	if err != nil {
+		return nil, fmt.Errorf("repository: failed to report sales: %w", err)
+	}
+	defer rows.Close()
+
+	items := []domain.SalesSlice{}
+	for rows.Next() {
+		var s domain.SalesSlice
+		var table []byte
+		if err := rows.Scan(&s.Month, &s.ConnectionID, &s.Acquirer, &s.PaymentMethod, &s.CardBrand, &s.InstallmentsCount, &s.FeeEstimated,
+			&s.Count, &s.GrossAmount, &s.FeeAmount, &s.ReversedCount, &s.ReversedAmount, &table); err != nil {
+			return nil, fmt.Errorf("repository: failed to scan sales report: %w", err)
+		}
+		var rates []domain.AgreedRate
+		if err := json.Unmarshal(table, &rates); err != nil {
+			return nil, fmt.Errorf("repository: failed to read agreed rates: %w", err)
+		}
+		// The whole sum counts as one sale: the cents may differ a little from the sum of each fee.
+		fee, err := domain.EstimateFee(rates, &domain.Sale{GrossAmount: s.GrossAmount, PaymentMethod: s.PaymentMethod, CardBrand: s.CardBrand, InstallmentsCount: s.InstallmentsCount})
+		if err == nil {
+			s.AgreedFee = &fee
+		} else if !errors.Is(err, domain.ErrNoAgreedRate) {
+			return nil, err
+		}
+		items = append(items, s)
+	}
+	return items, rows.Err()
 }
 
 // ListSaleChanges pages by position (moment of the change, then id) instead of offset: a sale that changes
