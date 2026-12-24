@@ -49,6 +49,10 @@ type SettleMatchedReceivableInput struct {
 // belongs with the other sales fees, in the MDR account.
 const FeeTypeMDRAdjustment = "MDR_ADJUSTMENT"
 
+// FeeTypeLoanRepayment is what the acquirer kept to pay back a loan it gave. It is not a fee: the money
+// leaves the ledger the same way the loan came in, through the external account.
+const FeeTypeLoanRepayment = "LOAN_REPAYMENT"
+
 // ErrSettlementFollowUpFailed signals that the settlement was posted to Midaz but at least one
 // follow-up step (marking installments as reconciled or notifying Open Finance) failed.
 // Callers can use errors.Is to tell it apart from a settlement that was not posted at all.
@@ -218,10 +222,21 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 			Metadata:     map[string]any{"reason": FeeTypeMDRAdjustment, "bank_tx_id": input.BankTransactionID},
 		})
 	}
-	if input.Surplus.IsPositive() {
+	surplus := input.Surplus
+	if surplus.IsPositive() {
+		// Both would use the external account, on opposite sides, so the loan takes the surplus.
+		input.Deductions = append([]SettlementDeductionItem(nil), input.Deductions...)
+		for i := range input.Deductions {
+			if ded := &input.Deductions[i]; ded.FeeType == FeeTypeLoanRepayment {
+				taken := decimal.Min(surplus, ded.Amount)
+				ded.Amount, surplus = ded.Amount.Sub(taken), surplus.Sub(taken)
+			}
+		}
+	}
+	if surplus.IsPositive() {
 		sourceLegs = append(sourceLegs, domain.TransactionSourceLeg{
 			AccountAlias: domain.ExternalBRLAccountAlias,
-			Amount:       input.Surplus,
+			Amount:       surplus,
 			Description:  "Deposit above the receivables",
 			Metadata:     map[string]any{"reason": "ROUNDING", "bank_tx_id": input.BankTransactionID},
 		})
@@ -255,8 +270,11 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 		if ded.Amount.IsPositive() && feeAccountAlias != "" {
 			totalDeductions = totalDeductions.Add(ded.Amount)
 			alias := feeAccountAlias
-			if ded.FeeType == FeeTypeMDRAdjustment {
+			switch ded.FeeType {
+			case FeeTypeMDRAdjustment:
 				alias = mdrAccountAlias
+			case FeeTypeLoanRepayment:
+				alias = domain.ExternalBRLAccountAlias
 			}
 			deductionLegs = append(deductionLegs, domain.TransactionDestinationLeg{
 				AccountAlias: alias,
