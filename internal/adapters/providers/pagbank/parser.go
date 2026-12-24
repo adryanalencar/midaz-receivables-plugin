@@ -1,16 +1,14 @@
 package pagbank
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/shopspring/decimal"
 )
-
-type PagBankOrdersResponse struct {
-	Orders []PagBankOrder `json:"orders"`
-}
 
 type PagBankChargesResponse struct {
 	Charges []PagBankCharge `json:"charges"`
@@ -20,7 +18,37 @@ type PagBankOrder struct {
 	ID          string          `json:"id"`
 	ReferenceID string          `json:"reference_id"`
 	CreatedAt   string          `json:"created_at"`
+	Customer    PagBankCustomer `json:"customer"`
 	Charges     []PagBankCharge `json:"charges"`
+}
+
+// mainCharge is the charge that was paid, or the last attempt when none was.
+func (o PagBankOrder) mainCharge() PagBankCharge {
+	for _, charge := range o.Charges {
+		if webhookEventType(charge.Status) == domain.WebhookEventSaleCreated {
+			return charge
+		}
+	}
+	return o.Charges[len(o.Charges)-1]
+}
+
+// PagBankCustomer comes in the order, not in its charges. A sale of a card machine has none.
+type PagBankCustomer struct {
+	Name   string `json:"name"`
+	Email  string `json:"email"`
+	TaxID  string `json:"tax_id"`
+	Phones []struct {
+		Area   json.Number `json:"area"`
+		Number json.Number `json:"number"`
+	} `json:"phones"`
+}
+
+func (c PagBankCustomer) normalize() *domain.Customer {
+	phone := ""
+	if len(c.Phones) > 0 {
+		phone = c.Phones[0].Area.String() + " " + c.Phones[0].Number.String()
+	}
+	return domain.NewCustomer(c.Name, c.TaxID, c.Email, phone)
 }
 
 type PagBankCharge struct {
@@ -51,11 +79,23 @@ type PagBankPaymentMethod struct {
 	Type         string       `json:"type"` // "CREDIT_CARD", "DEBIT_CARD", "PIX", "BOLETO"
 	Installments int          `json:"installments"`
 	Card         *PagBankCard `json:"card,omitempty"`
+	Pix          *PagBankPix  `json:"pix,omitempty"`
+}
+
+// PagBankHolder is who owns the card or the account that paid.
+type PagBankHolder struct {
+	Name string `json:"name"`
+}
+
+type PagBankPix struct {
+	Holder PagBankHolder `json:"holder"`
 }
 
 type PagBankCard struct {
 	Brand      string `json:"brand"`
 	LastDigits string `json:"last_digits"`
+
+	Holder PagBankHolder `json:"holder"`
 }
 
 type PagBankPaymentResponse struct {
@@ -112,9 +152,12 @@ func NormalizeSale(charge *PagBankCharge, connectionID, receivablesAccountID str
 		installmentsCount = 1
 	}
 
-	cardBrand := ""
-	if charge.PaymentMethod.Card != nil {
-		cardBrand = charge.PaymentMethod.Card.Brand
+	cardBrand, payerName := "", ""
+	if card := charge.PaymentMethod.Card; card != nil {
+		cardBrand, payerName = card.Brand, card.Holder.Name
+	}
+	if pix := charge.PaymentMethod.Pix; pix != nil {
+		payerName = pix.Holder.Name
 	}
 
 	paymentMethod := charge.PaymentMethod.Type
@@ -143,6 +186,7 @@ func NormalizeSale(charge *PagBankCharge, connectionID, receivablesAccountID str
 		InstallmentsCount:    installmentsCount,
 		PaymentMethod:        paymentMethod,
 		CardBrand:            cardBrand,
+		PayerName:            strings.TrimSpace(payerName),
 		Installments:         make([]domain.Installment, installmentsCount),
 		FeeMissing:           fee.IsZero(), // the Orders API does not send it
 		CreatedAt:            time.Now().UTC(),

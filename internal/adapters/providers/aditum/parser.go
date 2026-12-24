@@ -150,6 +150,7 @@ func NormalizeSale(item *AditumChargeItem, connectionID, receivablesAccountID st
 	var authCode string
 	var paymentMethod = "CREDIT_CARD"
 	var cardBrand = ""
+	var payerName string
 	var installmentsCount = 1
 
 	if tx != nil {
@@ -195,6 +196,7 @@ func NormalizeSale(item *AditumChargeItem, connectionID, receivablesAccountID st
 			if cardBrand == "" {
 				cardBrand = tx.Card.Brand
 			}
+			payerName = strings.TrimSpace(tx.Card.CardholderName)
 		}
 	}
 
@@ -237,6 +239,7 @@ func NormalizeSale(item *AditumChargeItem, connectionID, receivablesAccountID st
 		InstallmentsCount:    installmentsCount,
 		PaymentMethod:        paymentMethod,
 		CardBrand:            cardBrand,
+		PayerName:            payerName,
 		Installments:         make([]domain.Installment, installmentsCount),
 		FeeMissing:           fee.IsZero(),
 		CreatedAt:            time.Now().UTC(),

@@ -63,6 +63,13 @@ type SaleView struct {
 	Status            SaleStatus      `json:"status"`
 	SettledCount      int             `json:"settledCount"`       // installments already paid
 	NextDate          *time.Time      `json:"nextDate,omitempty"` // expected date of the oldest unpaid installment
+	Customer          *Customer       `json:"customer,omitempty"`
+	PayerName         string          `json:"payerName,omitempty"` // on the card or Pix account: may not be the customer
+
+	// About the installments cancelled or charged back, only when there are any.
+	ReversedDay    string           `json:"reversedDay,omitempty"` // YYYY-MM-DD in Brazil, of the first one
+	ReversedAmount *decimal.Decimal `json:"reversedAmount,omitempty"`
+	ReturnedFee    *decimal.Decimal `json:"returnedFee,omitempty"` // of those not settled yet: the acquirer keeps the fee of the others
 }
 
 // SaleDetail is a sale with its installments.

@@ -45,7 +45,7 @@ type AcquirerProvider interface {
 	ParseWebhook(ctx context.Context, creds *ConnectionCredentials, headers map[string]string, body []byte) (*WebhookEvent, error)
 }
 
-// SaleCompleter is implemented by the adapters whose listing of sales leaves out the fee or the card. It is
+// SaleCompleter is implemented by the adapters whose listing of sales leaves out the fee, the card or the customer. It is
 // called once for each new sale, because it costs one request to the acquirer.
 type SaleCompleter interface {
 	CompleteSale(ctx context.Context, creds *ConnectionCredentials, sale *Sale) error
@@ -76,6 +76,7 @@ type PayoutSchedule struct {
 // Webhook event types produced by AcquirerProvider.ParseWebhook.
 const (
 	WebhookEventSaleCreated   = "SALE_CREATED"
+	WebhookEventIgnored       = "IGNORED" // a payment not made yet, or refused: comes without a sale
 	WebhookEventSaleCancelled = "SALE_CANCELLED"
 	WebhookEventChargeback    = "CHARGEBACK"
 )

@@ -136,6 +136,8 @@ Every other `/v1` route needs one of two callers. There is no CORS: browsers onl
 
 `GET /v1/internal/sales/changes?since=&afterId=&limit=` lists the sales of every company that changed after a position, for services that keep their own copy (`arcv-finance`). Send the `updatedAt` and `id` of the last sale received to get the next page.
 
+Sales carry the `customer` (name, CPF or CNPJ, e-mail, phone) when the acquirer tells who bought: only PagBank does, for orders made on a site (`GET /orders?charge_id=` or the order webhook). `payerName` is the name on the card or on the Pix account (PagBank, Aditum) and may be of somebody else. Card machine sales usually have neither. Reversed sales also bring `reversedDay`, `reversedAmount` and `returnedFee`.
+
 The NSU is only unique inside an acquirer connection, so every transaction code (and its Midaz idempotency key) ends with `@<connection id>`. Codes issued without it are still accepted by `/v1/internal/settlements` when they match a single connection.
 
 ---

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -220,6 +222,50 @@ func (a *Adapter) FetchPayoutSchedule(ctx context.Context, creds *domain.Connect
 	return payouts, nil
 }
 
+// CompleteSale looks for the customer in the order of the charge, the only place where PagBank tells it. The
+// sale does not depend on it: without an answer, it goes on without a customer.
+func (a *Adapter) CompleteSale(ctx context.Context, creds *domain.ConnectionCredentials, sale *domain.Sale) error {
+	if sale.Customer != nil || sale.TID == "" || usesEDI(creds) {
+		return nil
+	}
+	endpoint := a.baseURL + "/orders?charge_id=" + url.QueryEscape(sale.TID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("pagbank: failed to create order request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+a.getToken(creds))
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		log.Printf("pagbank: customer of charge %s not read: %v", sale.TID, err)
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode != http.StatusNotFound { // not every charge comes from an order
+			log.Printf("pagbank: customer of charge %s not read: HTTP %d", sale.TID, resp.StatusCode)
+		}
+		return nil
+	}
+
+	// The documentation does not show the answer: accept the order itself or a list with it.
+	var found struct {
+		PagBankOrder
+		Orders []PagBankOrder `json:"orders"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&found); err != nil {
+		log.Printf("pagbank: customer of charge %s not read: %v", sale.TID, err)
+		return nil
+	}
+	order := found.PagBankOrder
+	if len(found.Orders) > 0 {
+		order = found.Orders[0]
+	}
+	sale.Customer = order.Customer.normalize()
+	return nil
+}
+
 // ParseWebhook processes inbound PagBank notification webhooks.
 // PagBank signs each notification with "x-authenticity-token": the hex SHA-256 of
 // "<account token>-<raw body>". Requests without a valid token are rejected.
@@ -239,18 +285,31 @@ func (a *Adapter) ParseWebhook(ctx context.Context, creds *domain.ConnectionCred
 		return nil, fmt.Errorf("pagbank: %w", domain.ErrWebhookUnauthorized)
 	}
 
+	// PagBank notifies the whole order, with its charges inside. A charge alone is accepted too.
+	var order PagBankOrder
+	if err := json.Unmarshal(body, &order); err != nil {
+		return nil, fmt.Errorf("pagbank: invalid webhook JSON body: %w", err)
+	}
 	var charge PagBankCharge
-	if err := json.Unmarshal(body, &charge); err != nil {
+	if len(order.Charges) > 0 {
+		charge = order.mainCharge()
+	} else if err := json.Unmarshal(body, &charge); err != nil {
 		return nil, fmt.Errorf("pagbank: invalid webhook JSON body: %w", err)
 	}
 
+	eventType := webhookEventType(charge.Status)
+	if eventType == domain.WebhookEventIgnored {
+		return &domain.WebhookEvent{Type: eventType, RawEvent: string(body)}, nil
+	}
 	sale, err := NormalizeSale(&charge, "", "")
 	if err != nil {
 		return nil, fmt.Errorf("pagbank: failed to parse webhook sale: %w", err)
 	}
 
+	sale.Customer = order.Customer.normalize()
+
 	return &domain.WebhookEvent{
-		Type:     webhookEventType(charge.Status),
+		Type:     eventType,
 		RawEvent: string(body),
 		Sale:     sale,
 	}, nil
@@ -263,7 +322,9 @@ func webhookEventType(status string) string {
 		return domain.WebhookEventSaleCancelled
 	case "CHARGEBACK", "CHARGEBACK_DEBITED":
 		return domain.WebhookEventChargeback
-	default:
+	case "PAID", "AUTHORIZED":
 		return domain.WebhookEventSaleCreated
+	default: // waiting, in analysis, declined
+		return domain.WebhookEventIgnored
 	}
 }

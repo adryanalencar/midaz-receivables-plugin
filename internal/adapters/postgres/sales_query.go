@@ -56,6 +56,7 @@ const salesCTE = `
 		SELECT s.id, s.connection_id, s.acquirer, s.nsu, COALESCE(s.authorization_code, '') AS authorization_code,
 		       s.sale_date, day.value AS sale_day, s.gross_amount, s.total_mdr_fee, s.total_net_amount,
 		       s.installments_count, s.payment_method, COALESCE(s.card_brand, '') AS card_brand, s.fee_estimated,
+		       s.customer_name, s.customer_document, s.customer_email, s.customer_phone, s.payer_name,
 		       COALESCE(a.company_id::text, '') AS company_id,
 		       GREATEST(s.updated_at, a.updated_at, i.updated_at) AS updated_at,
 		       CASE WHEN i.chargeback > 0 THEN 'CHARGEBACK'
@@ -63,7 +64,8 @@ const salesCTE = `
 		            WHEN i.settled = i.total AND i.total > 0 THEN 'SETTLED'
 		            WHEN i.next_date < ` + todayInBrazil + ` THEN 'OVERDUE'
 		            ELSE 'OPEN' END AS status,
-		       i.settled, i.next_date
+		       i.settled, i.next_date, COALESCE(to_char(i.reversed_at AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD'), '') AS reversed_day,
+		       i.reversed_amount, i.returned_fee
 		FROM acquirer_sales s
 		JOIN receivables_accounts a ON a.id = s.receivables_account_id
 		CROSS JOIN LATERAL (
@@ -77,6 +79,9 @@ const salesCTE = `
 			       COUNT(*) FILTER (WHERE status = 'RECONCILED') AS settled,
 			       COUNT(*) FILTER (WHERE status = 'CANCELLED') AS cancelled,
 			       COUNT(*) FILTER (WHERE status = 'CHARGEBACK') AS chargeback,
+			       MIN(COALESCE(reversed_at, updated_at)) FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS reversed_at,
+			       SUM(gross_amount) FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS reversed_amount,
+			       SUM(CASE WHEN acquirer_debit_amount IS NULL THEN mdr_fee ELSE 0 END) FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS returned_fee,
 			       MIN(expected_settlement_date) FILTER (WHERE status IN ('PENDING_SETTLEMENT', 'OVERDUE')) AS next_date
 			FROM receivables_installments
 			WHERE connection_id = s.connection_id AND nsu = s.nsu -- indexed, sale_id is not
@@ -86,14 +91,20 @@ const salesCTE = `
 
 const saleColumns = `id, connection_id, acquirer, nsu, authorization_code, sale_date, to_char(sale_day, 'YYYY-MM-DD'),
 	gross_amount, total_mdr_fee, total_net_amount, installments_count, payment_method, card_brand,
-	status, settled, next_date, fee_estimated`
+	status, settled, next_date, fee_estimated, customer_name, customer_document, customer_email, customer_phone, payer_name,
+	reversed_day, reversed_amount, returned_fee`
 
 // scanSale reads saleColumns; first receives the columns selected before them.
 func scanSale(row interface{ Scan(...any) error }, first ...any) (*domain.SaleView, error) {
 	var s domain.SaleView
+	var c domain.Customer
 	err := row.Scan(append(first, &s.ID, &s.ConnectionID, &s.Acquirer, &s.NSU, &s.AuthorizationCode, &s.SaleDate, &s.SaleDay,
 		&s.GrossAmount, &s.FeeAmount, &s.NetAmount, &s.InstallmentsCount, &s.PaymentMethod, &s.CardBrand,
-		&s.Status, &s.SettledCount, &s.NextDate, &s.FeeEstimated)...)
+		&s.Status, &s.SettledCount, &s.NextDate, &s.FeeEstimated, &c.Name, &c.Document, &c.Email, &c.Phone, &s.PayerName,
+		&s.ReversedDay, &s.ReversedAmount, &s.ReturnedFee)...)
+	if c != (domain.Customer{}) {
+		s.Customer = &c
+	}
 	return &s, err
 }
 

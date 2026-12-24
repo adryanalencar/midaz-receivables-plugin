@@ -166,6 +166,8 @@ func TestSaveSaleWithInstallments(t *testing.T) {
 		TotalNetAmount:       net,
 		InstallmentsCount:    1,
 		PaymentMethod:        "CREDIT_CARD",
+		Customer:             &domain.Customer{Name: "Rita Alves", Document: "52998224725"},
+		PayerName:            "RITA A SILVA",
 		Installments: []domain.Installment{
 			{
 				ID:                     "inst-001",
@@ -186,6 +188,7 @@ func TestSaveSaleWithInstallments(t *testing.T) {
 			sale.NSU, sale.TID, sale.AuthorizationCode, sale.SaleDate,
 			sale.GrossAmount, sale.TotalMDRFee, sale.TotalNetAmount,
 			sale.InstallmentsCount, sale.PaymentMethod, sale.CardBrand, sqlmock.AnyArg(), false,
+			"Rita Alves", "52998224725", "", "", "RITA A SILVA",
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("sale-001"))
 
