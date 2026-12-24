@@ -62,6 +62,8 @@ Receivables plus `surplus` and `feeExcess` minus `deductions` must equal the dep
 
 Sales whose fee came from the agreed rates (`feeEstimated` in the installments) are corrected with the fee the deposit reveals: above the agreed rate, a deduction of type `MDR_ADJUSTMENT`; below it, `feeExcess`. Both are posted against the MDR account, so it ends with what the acquirer really charged.
 
+A deduction of type `LOAN_REPAYMENT` is what the acquirer kept to pay back a loan it gave. It is not a fee, so it goes to `@external/BRL` and not to the fees account.
+
 ---
 
 ## ⚡ Core Capabilities
