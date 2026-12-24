@@ -9,6 +9,8 @@ import (
 
 func TestWebhookEventType(t *testing.T) {
 	assert.Equal(t, domain.WebhookEventSaleCreated, webhookEventType("PAID"))
+	assert.Equal(t, domain.WebhookEventIgnored, webhookEventType("DECLINED"))
+	assert.Equal(t, domain.WebhookEventIgnored, webhookEventType("WAITING"))
 	assert.Equal(t, domain.WebhookEventSaleCancelled, webhookEventType("CANCELED"))
 	assert.Equal(t, domain.WebhookEventChargeback, webhookEventType("CHARGEBACK"))
 }

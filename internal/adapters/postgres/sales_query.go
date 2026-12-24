@@ -56,12 +56,16 @@ const salesCTE = `
 		SELECT s.id, s.connection_id, s.acquirer, s.nsu, COALESCE(s.authorization_code, '') AS authorization_code,
 		       s.sale_date, day.value AS sale_day, s.gross_amount, s.total_mdr_fee, s.total_net_amount,
 		       s.installments_count, s.payment_method, COALESCE(s.card_brand, '') AS card_brand, s.fee_estimated,
+		       s.customer_name, s.customer_document, s.customer_email, s.customer_phone, s.payer_name,
+		       COALESCE(a.company_id::text, '') AS company_id,
+		       GREATEST(s.updated_at, a.updated_at, i.updated_at) AS updated_at,
 		       CASE WHEN i.chargeback > 0 THEN 'CHARGEBACK'
 		            WHEN i.cancelled > 0 THEN 'CANCELLED'
 		            WHEN i.settled = i.total AND i.total > 0 THEN 'SETTLED'
 		            WHEN i.next_date < ` + todayInBrazil + ` THEN 'OVERDUE'
 		            ELSE 'OPEN' END AS status,
-		       i.settled, i.next_date
+		       i.settled, i.next_date, COALESCE(to_char(i.reversed_at AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD'), '') AS reversed_day,
+		       i.reversed_amount, i.returned_fee
 		FROM acquirer_sales s
 		JOIN receivables_accounts a ON a.id = s.receivables_account_id
 		CROSS JOIN LATERAL (
@@ -71,9 +75,13 @@ const salesCTE = `
 		) day
 		CROSS JOIN LATERAL (
 			SELECT COUNT(*) AS total,
+			       MAX(updated_at) AS updated_at,
 			       COUNT(*) FILTER (WHERE status = 'RECONCILED') AS settled,
 			       COUNT(*) FILTER (WHERE status = 'CANCELLED') AS cancelled,
 			       COUNT(*) FILTER (WHERE status = 'CHARGEBACK') AS chargeback,
+			       MIN(COALESCE(reversed_at, updated_at)) FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS reversed_at,
+			       SUM(gross_amount) FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS reversed_amount,
+			       SUM(CASE WHEN acquirer_debit_amount IS NULL THEN mdr_fee ELSE 0 END) FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS returned_fee,
 			       MIN(expected_settlement_date) FILTER (WHERE status IN ('PENDING_SETTLEMENT', 'OVERDUE')) AS next_date
 			FROM receivables_installments
 			WHERE connection_id = s.connection_id AND nsu = s.nsu -- indexed, sale_id is not
@@ -83,13 +91,20 @@ const salesCTE = `
 
 const saleColumns = `id, connection_id, acquirer, nsu, authorization_code, sale_date, to_char(sale_day, 'YYYY-MM-DD'),
 	gross_amount, total_mdr_fee, total_net_amount, installments_count, payment_method, card_brand,
-	status, settled, next_date, fee_estimated`
+	status, settled, next_date, fee_estimated, customer_name, customer_document, customer_email, customer_phone, payer_name,
+	reversed_day, reversed_amount, returned_fee`
 
-func scanSale(row interface{ Scan(...any) error }) (*domain.SaleView, error) {
+// scanSale reads saleColumns; first receives the columns selected before them.
+func scanSale(row interface{ Scan(...any) error }, first ...any) (*domain.SaleView, error) {
 	var s domain.SaleView
-	err := row.Scan(&s.ID, &s.ConnectionID, &s.Acquirer, &s.NSU, &s.AuthorizationCode, &s.SaleDate, &s.SaleDay,
+	var c domain.Customer
+	err := row.Scan(append(first, &s.ID, &s.ConnectionID, &s.Acquirer, &s.NSU, &s.AuthorizationCode, &s.SaleDate, &s.SaleDay,
 		&s.GrossAmount, &s.FeeAmount, &s.NetAmount, &s.InstallmentsCount, &s.PaymentMethod, &s.CardBrand,
-		&s.Status, &s.SettledCount, &s.NextDate, &s.FeeEstimated)
+		&s.Status, &s.SettledCount, &s.NextDate, &s.FeeEstimated, &c.Name, &c.Document, &c.Email, &c.Phone, &s.PayerName,
+		&s.ReversedDay, &s.ReversedAmount, &s.ReturnedFee)...)
+	if c != (domain.Customer{}) {
+		s.Customer = &c
+	}
 	return &s, err
 }
 
@@ -153,6 +168,34 @@ func (r *Repository) ListSales(ctx context.Context, filter domain.SaleListFilter
 		items = append(items, *s)
 	}
 	return items, &t, rows.Err()
+}
+
+// ListSaleChanges pages by position (moment of the change, then id) instead of offset: a sale that changes
+// while the caller reads moves to the end of the list and does not push another one out of the next page.
+func (r *Repository) ListSaleChanges(ctx context.Context, cursor domain.SaleChangeCursor, limit int) ([]domain.SaleChange, error) {
+	if limit <= 0 {
+		limit = maxSalesLimit
+	}
+	rows, err := r.db.QueryContext(ctx, salesCTE+` SELECT company_id, updated_at, `+saleColumns+` FROM sales
+		WHERE (updated_at, id) > ($2::timestamptz, COALESCE($3::uuid, '00000000-0000-0000-0000-000000000000'))
+		ORDER BY updated_at, id LIMIT $4`,
+		sql.NullString{}, cursor.Since, optional(cursor.AfterID), min(limit, maxSalesLimit))
+	if err != nil {
+		return nil, fmt.Errorf("repository: failed to list sale changes: %w", err)
+	}
+	defer rows.Close()
+
+	items := []domain.SaleChange{}
+	for rows.Next() {
+		var change domain.SaleChange
+		sale, err := scanSale(rows, &change.CompanyID, &change.UpdatedAt)
+		if err != nil {
+			return nil, fmt.Errorf("repository: failed to scan sale change: %w", err)
+		}
+		change.SaleView = *sale
+		items = append(items, change)
+	}
+	return items, rows.Err()
 }
 
 // GetSale returns a sale of the company with its installments.

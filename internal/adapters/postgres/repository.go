@@ -416,22 +416,34 @@ func (r *Repository) SaveSaleWithInstallments(ctx context.Context, sale *domain.
 			id, connection_id, receivables_account_id, acquirer,
 			nsu, tid, authorization_code, sale_date,
 			gross_amount, total_mdr_fee, total_net_amount,
-			installments_count, payment_method, card_brand, created_at, fee_estimated
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			installments_count, payment_method, card_brand, created_at, fee_estimated,
+			customer_name, customer_document, customer_email, customer_phone, payer_name
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 		ON CONFLICT (connection_id, nsu) DO UPDATE SET
 			fee_estimated = EXCLUDED.fee_estimated,
 			gross_amount = EXCLUDED.gross_amount,
 			total_mdr_fee = EXCLUDED.total_mdr_fee,
-			total_net_amount = EXCLUDED.total_net_amount
+			total_net_amount = EXCLUDED.total_net_amount,
+			customer_name = COALESCE(NULLIF(EXCLUDED.customer_name, ''), acquirer_sales.customer_name),
+			customer_document = COALESCE(NULLIF(EXCLUDED.customer_document, ''), acquirer_sales.customer_document),
+			customer_email = COALESCE(NULLIF(EXCLUDED.customer_email, ''), acquirer_sales.customer_email),
+			customer_phone = COALESCE(NULLIF(EXCLUDED.customer_phone, ''), acquirer_sales.customer_phone),
+			payer_name = COALESCE(NULLIF(EXCLUDED.payer_name, ''), acquirer_sales.payer_name),
+			updated_at = NOW()
 		RETURNING id
 	`
 
+	var customer domain.Customer
+	if sale.Customer != nil {
+		customer = *sale.Customer
+	}
 	var saleID string
 	err = tx.QueryRowContext(ctx, saleQuery,
 		sale.ID, sale.ConnectionID, sale.ReceivablesAccountID, sale.Acquirer,
 		sale.NSU, sale.TID, sale.AuthorizationCode, sale.SaleDate,
 		sale.GrossAmount, sale.TotalMDRFee, sale.TotalNetAmount,
 		sale.InstallmentsCount, sale.PaymentMethod, sale.CardBrand, sale.CreatedAt, sale.FeeEstimated,
+		customer.Name, customer.Document, customer.Email, customer.Phone, sale.PayerName,
 	).Scan(&saleID)
 	if err != nil {
 		return fmt.Errorf("repository: failed to insert/update sale: %w", err)

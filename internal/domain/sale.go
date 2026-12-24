@@ -37,6 +37,8 @@ type Sale struct {
 	PaymentMethod        string          `json:"paymentMethod"` // "CREDIT_CARD", "DEBIT_CARD", "PIX"
 	CardBrand            string          `json:"cardBrand,omitempty"`
 	Installments         []Installment   `json:"installments"`
+	Customer             *Customer       `json:"customer,omitempty"`  // nil when the acquirer does not tell who bought
+	PayerName            string          `json:"payerName,omitempty"` // on the card or Pix account: may not be the customer
 	CreatedAt            time.Time       `json:"createdAt"`
 
 	// FeeMissing is set by the adapters when the acquirer did not send the fee. Such a sale must not be
