@@ -62,12 +62,14 @@ func (h *AcquirerWebhookHandler) HandleAditumWebhook(c *fiber.Ctx) error {
 func (h *AcquirerWebhookHandler) handleAcquirerWebhook(c *fiber.Ctx, acquirer domain.AcquirerType) error {
 	connID := c.Params("connection_id")
 
+	if !isUUID(connID) {
+		return notFound(c, "connection not found")
+	}
+
 	// 1. Fetch connection
 	conn, err := h.repo.FindAcquirerConnectionByID(c.Context(), connID)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": err.Error(),
-		})
+	if err != nil && !errors.Is(err, domain.ErrConnectionNotFound) {
+		return queryError(c, err)
 	}
 	// A connection only accepts webhooks on its own acquirer route, so that one
 	// acquirer's (weaker) auth scheme can never be used to post another's events.
@@ -157,9 +159,7 @@ func (h *AcquirerWebhookHandler) handleAcquirerWebhook(c *fiber.Ctx, acquirer do
 			})
 		}
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": fmt.Sprintf("failed reversing sale: %s", err.Error()),
-			})
+			return queryError(c, fmt.Errorf("failed reversing sale: %w", err))
 		}
 
 		return c.Status(fiber.StatusOK).JSON(fiber.Map{
@@ -175,9 +175,7 @@ func (h *AcquirerWebhookHandler) handleAcquirerWebhook(c *fiber.Ctx, acquirer do
 		event.Sale.ReceivablesAccountID = conn.ReceivablesAccountID
 
 		if err := command.CompleteSale(c.Context(), provider, &creds, event.Sale); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": fmt.Sprintf("failed completing sale: %s", err.Error()),
-			})
+			return queryError(c, fmt.Errorf("failed completing sale: %w", err))
 		}
 
 		err := h.ingestSaleHandler.Execute(c.Context(), command.IngestAcquirerSaleInput{
@@ -186,9 +184,7 @@ func (h *AcquirerWebhookHandler) handleAcquirerWebhook(c *fiber.Ctx, acquirer do
 			Sale:           event.Sale,
 		})
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": fmt.Sprintf("failed ingesting sale: %s", err.Error()),
-			})
+			return queryError(c, fmt.Errorf("failed ingesting sale: %w", err))
 		}
 	}
 

@@ -43,19 +43,19 @@ func (h *SettlementHandler) ListInstallments(c *fiber.Ctx) error {
 	}
 
 	filter := domain.CalendarFilter{
-		CompanyID:            callerCompany(c),
-		ReceivablesAccountID: strings.TrimSpace(c.Query("accountId")),
+		CompanyID: callerCompany(c),
+	}
+	var ok bool
+	if filter.ReceivablesAccountID, ok = queryUUID(c, "accountId"); !ok {
+		return badRequest(c, "accountId must be a UUID")
 	}
 
-	connectionID, ok := queryUUID(c, "connectionId")
-	if !ok {
+	if filter.ConnectionID, ok = queryUUID(c, "connectionId"); !ok {
 		return badRequest(c, "connectionId must be a UUID")
 	}
-	filter.ConnectionID = connectionID
 
-	if v := strings.TrimSpace(c.Query("status")); v != "" {
-		status := domain.InstallmentStatus(strings.ToUpper(v))
-		filter.Status = &status
+	if filter.Status, ok = queryInstallmentStatus(c); !ok {
+		return badRequest(c, "unknown status")
 	}
 	if v := strings.TrimSpace(c.Query("acquirer")); v != "" {
 		acquirer := domain.AcquirerType(strings.ToUpper(v))
@@ -80,7 +80,7 @@ func (h *SettlementHandler) ListInstallments(c *fiber.Ctx) error {
 
 	items, err := h.repo.GetReceivablesCalendar(c.Context(), filter)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return queryError(c, err)
 	}
 	if items == nil {
 		items = []domain.Installment{}

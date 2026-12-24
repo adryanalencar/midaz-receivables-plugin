@@ -194,11 +194,13 @@ func TestRouter_AccountEndpoints(t *testing.T) {
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 	})
 
-	t.Run("GET /v1/accounts/receivables/:id - Found", func(t *testing.T) {
-		repo.On("FindReceivablesAccountByID", mock.Anything, "acc_1").
-			Return(&domain.ReceivablesAccount{ID: "acc_1", AccountAlias: "@m1/receivables"}, nil)
+	const accountID = "5f0c2c1e-7b0d-4b7c-9a3e-2d1f0a9b8c7d"
 
-		req := httptest.NewRequest(http.MethodGet, "/v1/accounts/receivables/acc_1", nil)
+	t.Run("GET /v1/accounts/receivables/:id - Found", func(t *testing.T) {
+		repo.On("FindReceivablesAccountByID", mock.Anything, accountID).
+			Return(&domain.ReceivablesAccount{ID: accountID, AccountAlias: "@m1/receivables"}, nil)
+
+		req := httptest.NewRequest(http.MethodGet, "/v1/accounts/receivables/"+accountID, nil)
 		req.Header.Set("Authorization", "Bearer s3cret")
 		resp, err := app.Test(req)
 		require.NoError(t, err)

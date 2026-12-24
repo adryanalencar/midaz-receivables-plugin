@@ -75,6 +75,14 @@ Sales whose fee came from the agreed rates (`feeEstimated` in the installments) 
 - **Midaz Console Dynamic Discovery:** Serves `/api/manifest` allowing the plugin to mount dynamically inside the Midaz Console.
 - **Embedded Database Governance:** Runs automated PostgreSQL migrations on boot using `golang-migrate` with distributed advisory locks.
 
+### Endpoint tests
+
+`test/endpoints` calls every route through the real handlers and a real PostgreSQL. Only Midaz, Open Finance and the acquirers are faked, over HTTP. A new route without a successful call makes it fail, and so does any 5xx caused by bad input. Each test creates and drops its own database, so the user needs `CREATEDB`. Without the variable the tests are skipped.
+
+```bash
+TEST_DATABASE_URL='postgres://user:password@localhost:5432/postgres?sslmode=disable' go test ./test/endpoints
+```
+
 ---
 
 ## 🛠️ Quickstart (Local Development)

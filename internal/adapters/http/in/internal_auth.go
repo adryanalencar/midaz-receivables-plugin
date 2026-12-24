@@ -77,7 +77,13 @@ func callerCompany(c *fiber.Ctx) string {
 // ownAccount answers 404 when the receivables account in :id is not the caller company's.
 func ownAccount(repo domain.IReceivablesRepository) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		if callerCompany(c) == "" || c.Params("id") == "" {
+		if c.Params("id") == "" {
+			return c.Next()
+		}
+		if !isUUID(c.Params("id")) {
+			return notFound(c, "receivables account not found")
+		}
+		if callerCompany(c) == "" {
 			return c.Next()
 		}
 		return requireOwnAccount(c, repo, c.Params("id"), "receivables account not found")
@@ -86,39 +92,42 @@ func ownAccount(repo domain.IReceivablesRepository) fiber.Handler {
 
 // ownConnection answers 404 when the acquirer connection in :id is not the caller company's.
 func ownConnection(repo domain.IReceivablesRepository) fiber.Handler {
-	const notFound = "acquirer connection not found"
+	const missing = "acquirer connection not found"
 
 	return func(c *fiber.Ctx) error {
 		id := c.Params("id")
-		if callerCompany(c) == "" || id == "" {
+		if id == "" {
 			return c.Next()
 		}
-		if _, err := uuid.Parse(id); err != nil {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": notFound})
+		if !isUUID(id) {
+			return notFound(c, missing)
+		}
+		if callerCompany(c) == "" {
+			return c.Next()
 		}
 
 		conn, err := repo.FindAcquirerConnectionByID(c.Context(), id)
 		if err != nil && !errors.Is(err, domain.ErrConnectionNotFound) {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return queryError(c, err)
 		}
 		if conn == nil {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": notFound})
+			return notFound(c, missing)
 		}
-		return requireOwnAccount(c, repo, conn.ReceivablesAccountID, notFound)
+		return requireOwnAccount(c, repo, conn.ReceivablesAccountID, missing)
 	}
 }
 
-func requireOwnAccount(c *fiber.Ctx, repo domain.IReceivablesRepository, accountID, notFound string) error {
-	if _, err := uuid.Parse(accountID); err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": notFound})
+func requireOwnAccount(c *fiber.Ctx, repo domain.IReceivablesRepository, accountID, missing string) error {
+	if !isUUID(accountID) {
+		return notFound(c, missing)
 	}
 
 	acc, err := repo.FindReceivablesAccountByID(c.Context(), accountID)
 	if err != nil && !errors.Is(err, domain.ErrAccountNotFound) {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return queryError(c, err)
 	}
 	if acc == nil || acc.CompanyID != callerCompany(c) {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": notFound})
+		return notFound(c, missing)
 	}
 	return c.Next()
 }

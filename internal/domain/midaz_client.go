@@ -7,6 +7,9 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// ErrMidazUnavailable is returned when Midaz answers 5xx: it is down or failing, and the same call may work later.
+var ErrMidazUnavailable = errors.New("midaz: unavailable")
+
 // ErrMidazIdempotencyKeyInUse is returned when Midaz answers 409 (error 0084) to a transaction
 // creation. In Midaz v3 this means the X-Idempotency key is locked without a stored transaction:
 // the first request is still in flight, or it failed before being persisted and the key is only

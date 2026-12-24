@@ -64,8 +64,9 @@ func (h *SaleReversalHandler) reverse(c *fiber.Ctx, kind domain.ReversalKind) er
 	case errors.Is(err, command.ErrReverseUnknownInstallmt), errors.Is(err, command.ErrReverseMissingSale):
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	case err != nil:
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error":        err.Error(),
+		status, message := failure(c, err, fiber.StatusInternalServerError)
+		return c.Status(status).JSON(fiber.Map{
+			"error":        message,
 			"installments": results,
 		})
 	}
