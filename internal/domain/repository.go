@@ -40,6 +40,7 @@ type IReceivablesRepository interface {
 	UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string, status ConnectionStatus) error
 	// ReplaceAgreedRates stores the whole table of rates agreed with the acquirer.
 	ReplaceAgreedRates(ctx context.Context, id string, rates []AgreedRate) error
+	ReplaceReversalRule(ctx context.Context, id string, rule ReversalRule) error
 
 	// Sales & Installments operations
 	SaveSaleWithInstallments(ctx context.Context, sale *Sale) error
@@ -53,5 +54,7 @@ type IReceivablesRepository interface {
 	MarkInstallmentReconciled(ctx context.Context, installmentID, midazSettlementTxID, reconciliationID string, settlementDate time.Time) error
 	ListInstallmentsBySale(ctx context.Context, connectionID, nsu string) ([]Installment, error)
 	MarkInstallmentReversed(ctx context.Context, installmentID string, reversal InstallmentReversal) error
+	// MarkDebitTaken records the deposit the acquirer took AcquirerDebitAmount from.
+	MarkDebitTaken(ctx context.Context, installmentID, reconciliationID string, day time.Time) error
 	GetReceivablesCalendar(ctx context.Context, filter CalendarFilter) ([]Installment, error)
 }

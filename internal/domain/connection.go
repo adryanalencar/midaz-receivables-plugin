@@ -32,6 +32,8 @@ type AcquirerConnection struct {
 
 	// AgreedRates is filled in when a single connection is read, and published in ConnectionOverview.
 	AgreedRates []AgreedRate `json:"-"`
+	// ReversalRule is read and published like AgreedRates.
+	ReversalRule ReversalRule `json:"-"`
 }
 
 // ConnectionCredentials represents the in-memory decrypted credentials structure.

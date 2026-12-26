@@ -52,6 +52,14 @@ func (m *MockRepo) ListConnectionOverviews(ctx context.Context, companyID string
 func (m *MockRepo) UpdateConnectionCredentials(ctx context.Context, id, credentialsEncrypted string, status domain.ConnectionStatus) error {
 	return nil
 }
+func (m *MockRepo) ReplaceReversalRule(ctx context.Context, id string, rule domain.ReversalRule) error {
+	return m.Called(ctx, id, rule).Error(0)
+}
+
+func (m *MockRepo) MarkDebitTaken(ctx context.Context, installmentID, reconciliationID string, day time.Time) error {
+	return m.Called(ctx, installmentID, reconciliationID, day).Error(0)
+}
+
 func (m *MockRepo) ReplaceAgreedRates(ctx context.Context, id string, rates []domain.AgreedRate) error {
 	return m.Called(ctx, id, rates).Error(0)
 }

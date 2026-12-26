@@ -99,6 +99,9 @@ type Installment struct {
 	ReversalReason         *string           `json:"reversalReason,omitempty"`
 	ReversedAt             *time.Time        `json:"reversedAt,omitempty"`
 	AcquirerDebitAmount    *decimal.Decimal  `json:"acquirerDebitAmount,omitempty"`
+	LostFee                decimal.Decimal   `json:"lostFee"`                         // fee the acquirer kept of an installment that was undone
+	DebitReconciliationID  *string           `json:"debitReconciliationId,omitempty"` // decision on the deposit AcquirerDebitAmount was taken from
+	DebitedAt              *time.Time        `json:"debitedAt,omitempty"`
 	ReconciliationID       *string           `json:"reconciliationId,omitempty"` // Reference supplied by the external reconciler when the installment was settled
 	CreatedAt              time.Time         `json:"createdAt"`
 	UpdatedAt              time.Time         `json:"updatedAt"`

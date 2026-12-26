@@ -35,10 +35,69 @@ type InstallmentReversal struct {
 	Status     InstallmentStatus
 	Reason     string
 	ReversedAt time.Time
-	// AcquirerDebitAmount is set only when the installment had already been settled: it is the amount
-	// the acquirer is expected to net from a future settlement. Nothing is posted to Midaz for it
+	// AcquirerDebitAmount is what the acquirer is expected to net from a future settlement: what the buyer
+	// got back of an installment already settled, and a fee it kept. Nothing is posted to Midaz for it
 	// until that deduction actually happens (user decision, 2026-12-19).
 	AcquirerDebitAmount *decimal.Decimal
+	LostFee             decimal.Decimal // the fee of the installment, when the acquirer did not give it back
+}
+
+// FeeReturn tells when an acquirer gives back the fee of a sale that was undone.
+type FeeReturn string
+
+const (
+	FeeReturnAlways        FeeReturn = "ALWAYS"
+	FeeReturnBeforeDeposit FeeReturn = "BEFORE_DEPOSIT" // only while the installment was not deposited
+	FeeReturnNever         FeeReturn = "NEVER"
+)
+
+// ReversalRule is what the merchant knows about an acquirer: they do not publish it nor send it with the event.
+type ReversalRule struct {
+	Cancellation FeeReturn `json:"cancellation"`
+	Chargeback   FeeReturn `json:"chargeback"`
+}
+
+// ErrInvalidReversalRule is returned when a rule does not say what happens in both cases.
+var ErrInvalidReversalRule = errors.New("cancellation and chargeback must be ALWAYS, BEFORE_DEPOSIT or NEVER")
+
+// Validate checks both answers.
+func (r ReversalRule) Validate() error {
+	for _, answer := range []FeeReturn{r.Cancellation, r.Chargeback} {
+		if answer != FeeReturnAlways && answer != FeeReturnBeforeDeposit && answer != FeeReturnNever {
+			return ErrInvalidReversalRule
+		}
+	}
+	return nil
+}
+
+// ReturnsFee tells whether the fee comes back, for an installment already deposited or not.
+func (r ReversalRule) ReturnsFee(kind ReversalKind, deposited bool) bool {
+	answer := r.Cancellation
+	if kind == ReversalKindChargeback {
+		answer = r.Chargeback
+	}
+	return answer == FeeReturnAlways || (answer != FeeReturnNever && !deposited)
+}
+
+// Deposited tells whether the acquirer already paid the installment, even if it was undone afterwards.
+func (i *Installment) Deposited() bool {
+	return i.Status == InstallmentStatusReconciled || (i.MidazSettlementTxID != nil && *i.MidazSettlementTxID != "")
+}
+
+// ReversalCost returns the fee lost with the installment and what the acquirer still has to take back,
+// which is nil when there is nothing.
+func (i *Installment) ReversalCost(feeReturned bool) (lost decimal.Decimal, debit *decimal.Decimal) {
+	if !feeReturned {
+		lost = i.MDRFee
+	}
+	owed := lost
+	if i.Deposited() {
+		owed = i.NetAmount.Add(lost)
+	}
+	if owed.IsPositive() {
+		debit = &owed
+	}
+	return lost, debit
 }
 
 // Midaz transaction state errors surfaced by IMidazLedgerClient cancel/revert calls.

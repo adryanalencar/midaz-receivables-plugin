@@ -75,6 +75,7 @@ func NewRouter(
 	connections.Get("/", connectionHandler.ListOverviews)
 	connections.Put("/:id/secret", connectionHandler.ReplaceSecret)
 	connections.Put("/:id/rates", connectionHandler.ReplaceAgreedRates)
+	connections.Put("/:id/reversal-rule", connectionHandler.ReplaceReversalRule)
 	connections.Post("/:id/sync", connectionHandler.SyncConnection)
 	connections.Delete("/:id", connectionHandler.Disconnect)
 	connections.Post("/:id/edi", connectionHandler.ImportAditumEdi)

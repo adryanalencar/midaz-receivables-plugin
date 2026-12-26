@@ -89,10 +89,12 @@ func TestCompanyIsolation_ResourceRoutes(t *testing.T) {
 		{"POST", "/v1/connections/%s/sync", true, http.StatusServiceUnavailable},
 		{"PUT", "/v1/connections/%s/secret", true, http.StatusServiceUnavailable},
 		{"DELETE", "/v1/connections/%s", true, http.StatusServiceUnavailable},
-		{"PUT", "/v1/connections/%s/rates", true, http.StatusBadRequest}, // no rates in the body
+		{"PUT", "/v1/connections/%s/rates", true, http.StatusBadRequest},         // no rates in the body
+		{"PUT", "/v1/connections/%s/reversal-rule", true, http.StatusBadRequest}, // no answers in the body
 		{"POST", "/v1/connections/%s/edi", true, http.StatusServiceUnavailable},
 		{"POST", "/v1/connections/%s/sales/NSU1/cancel", true, http.StatusServiceUnavailable},
 		{"POST", "/v1/connections/%s/sales/NSU1/chargeback", true, http.StatusServiceUnavailable},
+		{"PUT", "/v1/connections/%s/sales/NSU1/fee-returned", true, http.StatusServiceUnavailable},
 	}
 	for _, r := range routes {
 		t.Run(r.method+" "+r.path, func(t *testing.T) {

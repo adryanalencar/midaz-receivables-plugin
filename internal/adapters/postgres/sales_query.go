@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/LerianStudio/midaz-plugin-receivables/internal/domain"
 	"github.com/lib/pq"
@@ -66,7 +67,7 @@ const salesCTE = `
 		            WHEN i.next_date < ` + todayInBrazil + ` THEN 'OVERDUE'
 		            ELSE 'OPEN' END AS status,
 		       i.settled, i.next_date, COALESCE(to_char(i.reversed_at AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD'), '') AS reversed_day,
-		       i.reversed_amount, i.returned_fee
+		       i.reversed_amount, i.returned_fee, i.lost_fee, i.pending_debit
 		FROM acquirer_sales s
 		JOIN receivables_accounts a ON a.id = s.receivables_account_id
 		CROSS JOIN LATERAL (
@@ -82,7 +83,10 @@ const salesCTE = `
 			       COUNT(*) FILTER (WHERE status = 'CHARGEBACK') AS chargeback,
 			       MIN(COALESCE(reversed_at, updated_at)) FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS reversed_at,
 			       SUM(gross_amount) FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS reversed_amount,
-			       SUM(CASE WHEN acquirer_debit_amount IS NULL THEN mdr_fee ELSE 0 END) FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS returned_fee,
+			       SUM(mdr_fee - lost_fee) FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS returned_fee,
+			       SUM(lost_fee) FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS lost_fee,
+			       SUM(CASE WHEN debit_reconciliation_id IS NULL THEN COALESCE(acquirer_debit_amount, 0) ELSE 0 END)
+			           FILTER (WHERE status IN ('CANCELLED', 'CHARGEBACK')) AS pending_debit,
 			       MIN(expected_settlement_date) FILTER (WHERE status IN ('PENDING_SETTLEMENT', 'OVERDUE')) AS next_date
 			FROM receivables_installments
 			WHERE connection_id = s.connection_id AND nsu = s.nsu -- indexed, sale_id is not
@@ -93,7 +97,7 @@ const salesCTE = `
 const saleColumns = `id, connection_id, acquirer, nsu, authorization_code, sale_date, to_char(sale_day, 'YYYY-MM-DD'),
 	gross_amount, total_mdr_fee, total_net_amount, installments_count, payment_method, card_brand,
 	status, settled, next_date, fee_estimated, customer_name, customer_document, customer_email, customer_phone, payer_name,
-	reversed_day, reversed_amount, returned_fee`
+	reversed_day, reversed_amount, returned_fee, lost_fee, pending_debit`
 
 // scanSale reads saleColumns; first receives the columns selected before them.
 func scanSale(row interface{ Scan(...any) error }, first ...any) (*domain.SaleView, error) {
@@ -102,7 +106,7 @@ func scanSale(row interface{ Scan(...any) error }, first ...any) (*domain.SaleVi
 	err := row.Scan(append(first, &s.ID, &s.ConnectionID, &s.Acquirer, &s.NSU, &s.AuthorizationCode, &s.SaleDate, &s.SaleDay,
 		&s.GrossAmount, &s.FeeAmount, &s.NetAmount, &s.InstallmentsCount, &s.PaymentMethod, &s.CardBrand,
 		&s.Status, &s.SettledCount, &s.NextDate, &s.FeeEstimated, &c.Name, &c.Document, &c.Email, &c.Phone, &s.PayerName,
-		&s.ReversedDay, &s.ReversedAmount, &s.ReturnedFee)...)
+		&s.ReversedDay, &s.ReversedAmount, &s.ReturnedFee, &s.LostFee, &s.PendingDebit)...)
 	if c != (domain.Customer{}) {
 		s.Customer = &c
 	}
@@ -131,6 +135,12 @@ func (r *Repository) ListSales(ctx context.Context, filter domain.SaleListFilter
 	}
 	if filter.To != nil {
 		add("sale_day <= $%d::date", filter.To.Format("2006-01-02"))
+	}
+	if filter.ReversedFrom != nil {
+		add("NULLIF(reversed_day, '')::date >= $%d::date", filter.ReversedFrom.Format("2006-01-02"))
+	}
+	if filter.ReversedTo != nil {
+		add("NULLIF(reversed_day, '')::date <= $%d::date", filter.ReversedTo.Format("2006-01-02"))
 	}
 
 	const reversed = `status IN ('CANCELLED', 'CHARGEBACK')`
@@ -173,13 +183,6 @@ func (r *Repository) ListSales(ctx context.Context, filter domain.SaleListFilter
 
 // ReportSales sums the sales by month, connection and kind.
 func (r *Repository) ReportSales(ctx context.Context, filter domain.SalesReportFilter) ([]domain.SalesSlice, error) {
-	var from, to sql.NullString
-	if filter.From != nil {
-		from = optional(filter.From.Format("2006-01-02"))
-	}
-	if filter.To != nil {
-		to = optional(filter.To.Format("2006-01-02"))
-	}
 	rows, err := r.db.QueryContext(ctx, salesCTE+`, kinds AS (
 			SELECT to_char(sale_day, 'YYYY-MM') AS month, connection_id, acquirer, payment_method, card_brand, installments_count, fee_estimated,
 			       COUNT(*) FILTER (WHERE NOT reversed) AS count,
@@ -194,7 +197,7 @@ func (r *Repository) ReportSales(ctx context.Context, filter domain.SalesReportF
 		)
 		SELECT k.*, c.agreed_rates FROM kinds k JOIN acquirer_connections c ON c.id = k.connection_id
 		ORDER BY k.month, k.connection_id, k.gross DESC, k.payment_method, k.card_brand, k.installments_count, k.fee_estimated`,
-		optional(filter.CompanyID), optional(filter.ConnectionID), from, to)
+		optional(filter.CompanyID), optional(filter.ConnectionID), day(filter.From), day(filter.To))
 	if err != nil {
 		return nil, fmt.Errorf("repository: failed to report sales: %w", err)
 	}
@@ -222,6 +225,38 @@ func (r *Repository) ReportSales(ctx context.Context, filter domain.SalesReportF
 		items = append(items, s)
 	}
 	return items, rows.Err()
+}
+
+// ReportLosses sums the sales undone, by the month in which that happened.
+func (r *Repository) ReportLosses(ctx context.Context, filter domain.SalesReportFilter) ([]domain.LossSlice, error) {
+	rows, err := r.db.QueryContext(ctx, salesCTE+`
+		SELECT left(reversed_day, 7), connection_id, acquirer, status, COUNT(*), SUM(reversed_amount), SUM(lost_fee), SUM(pending_debit)
+		FROM sales
+		WHERE reversed_day <> '' AND ($2::uuid IS NULL OR connection_id = $2::uuid)
+		  AND ($3::text IS NULL OR reversed_day >= $3::text) AND ($4::text IS NULL OR reversed_day <= $4::text)
+		GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 4`,
+		optional(filter.CompanyID), optional(filter.ConnectionID), day(filter.From), day(filter.To))
+	if err != nil {
+		return nil, fmt.Errorf("repository: failed to report losses: %w", err)
+	}
+	defer rows.Close()
+
+	items := []domain.LossSlice{}
+	for rows.Next() {
+		var s domain.LossSlice
+		if err := rows.Scan(&s.Month, &s.ConnectionID, &s.Acquirer, &s.Status, &s.Count, &s.ReversedAmount, &s.LostFee, &s.PendingDebit); err != nil {
+			return nil, fmt.Errorf("repository: failed to scan losses report: %w", err)
+		}
+		items = append(items, s)
+	}
+	return items, rows.Err()
+}
+
+func day(at *time.Time) sql.NullString {
+	if at == nil {
+		return sql.NullString{}
+	}
+	return optional(at.Format("2006-01-02"))
 }
 
 // ListSaleChanges pages by position (moment of the change, then id) instead of offset: a sale that changes

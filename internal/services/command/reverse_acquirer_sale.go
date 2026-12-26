@@ -15,6 +15,8 @@ var (
 	ErrReverseInvalidKind      = errors.New("reverse_acquirer_sale: kind must be CANCELLATION or CHARGEBACK")
 	ErrReverseMissingSale      = errors.New("reverse_acquirer_sale: connection_id and nsu are required")
 	ErrReverseSaleNotFound     = errors.New("reverse_acquirer_sale: sale has no installments for this connection and nsu")
+	ErrReverseNothingUndone    = errors.New("reverse_acquirer_sale: no installment of this sale was cancelled or charged back")
+	ErrReverseDebitTaken       = errors.New("reverse_acquirer_sale: the acquirer already took the amount back from a deposit")
 	ErrReverseUnknownInstallmt = errors.New("reverse_acquirer_sale: requested installment does not exist on this sale")
 )
 
@@ -35,6 +37,8 @@ type ReverseAcquirerSaleInput struct {
 	Reason         string              `json:"reason,omitempty"`
 	// InstallmentNumbers limits the reversal to these installments; empty means the whole sale.
 	InstallmentNumbers []int `json:"installmentNumbers,omitempty"`
+	// FeeReturned is what the merchant saw in the acquirer. nil follows the rule of the connection.
+	FeeReturned *bool `json:"feeReturned,omitempty"`
 }
 
 // InstallmentReversalResult reports what happened to one installment.
@@ -51,6 +55,8 @@ type InstallmentReversalResult struct {
 // Before settlement the pending REC-* transaction is cancelled in Midaz (POST /transactions/{id}/cancel) and
 // the FUND-* transaction that fed @acquirer/<name> is reverted (POST /transactions/{id}/revert), so both the
 // receivables account and the acquirer liquidity account return to where they were before the sale.
+//
+// The fee comes back or is lost according to the rule of the connection (domain.ReversalRule).
 //
 // After settlement the money has already moved to the merchant's bank account. Per the user's decision
 // (2026-12-19) nothing is posted to Midaz at that moment: the installment is flagged and the amount owed to
@@ -99,6 +105,7 @@ func (h *ReverseAcquirerSaleHandler) Execute(ctx context.Context, input ReverseA
 	}
 
 	var acc *domain.ReceivablesAccount
+	var conn *domain.AcquirerConnection
 	results := make([]InstallmentReversalResult, 0, len(selected))
 
 	for _, inst := range selected {
@@ -121,9 +128,20 @@ func (h *ReverseAcquirerSaleHandler) Execute(ctx context.Context, input ReverseA
 			ReversedAt: h.now(),
 		}
 
-		if isSettled(inst) {
-			owed := inst.GrossAmount
-			reversal.AcquirerDebitAmount = &owed
+		feeReturned := false
+		if input.FeeReturned != nil {
+			feeReturned = *input.FeeReturned
+		} else {
+			if conn == nil {
+				if conn, err = h.repo.FindAcquirerConnectionByID(ctx, input.ConnectionID); err != nil {
+					return results, fmt.Errorf("reverse_acquirer_sale: connection lookup failed: %w", err)
+				}
+			}
+			feeReturned = conn.ReversalRule.ReturnsFee(input.Kind, inst.Deposited())
+		}
+		reversal.LostFee, reversal.AcquirerDebitAmount = inst.ReversalCost(feeReturned)
+
+		if inst.Deposited() {
 			result.Action = ReversalActionDebtRecorded
 		} else {
 			if acc == nil {
@@ -218,9 +236,43 @@ func (h *ReverseAcquirerSaleHandler) cancelOrRevert(ctx context.Context, input R
 	return err
 }
 
-func isSettled(inst domain.Installment) bool {
-	return inst.Status == domain.InstallmentStatusReconciled ||
-		(inst.MidazSettlementTxID != nil && *inst.MidazSettlementTxID != "")
+// SetFeeReturned corrects what became of the fee of a sale already undone, once the merchant sees it in the
+// acquirer. After the acquirer took the amount from a deposit, that deposit is what says how much it was.
+func (h *ReverseAcquirerSaleHandler) SetFeeReturned(ctx context.Context, connectionID, nsu string, returned bool) error {
+	installments, err := h.repo.ListInstallmentsBySale(ctx, connectionID, nsu)
+	if err != nil {
+		return fmt.Errorf("reverse_acquirer_sale: failed listing installments: %w", err)
+	}
+	if len(installments) == 0 {
+		return ErrReverseSaleNotFound
+	}
+	var undone []domain.Installment
+	for _, inst := range installments {
+		if inst.Status != domain.InstallmentStatusCancelled && inst.Status != domain.InstallmentStatusChargeback {
+			continue
+		}
+		if inst.DebitReconciliationID != nil {
+			return ErrReverseDebitTaken
+		}
+		undone = append(undone, inst)
+	}
+	if len(undone) == 0 {
+		return ErrReverseNothingUndone
+	}
+	for _, inst := range undone {
+		reversal := domain.InstallmentReversal{Status: inst.Status, ReversedAt: inst.UpdatedAt}
+		if inst.ReversalReason != nil {
+			reversal.Reason = *inst.ReversalReason
+		}
+		if inst.ReversedAt != nil {
+			reversal.ReversedAt = *inst.ReversedAt
+		}
+		reversal.LostFee, reversal.AcquirerDebitAmount = inst.ReversalCost(returned)
+		if err := h.repo.MarkInstallmentReversed(ctx, inst.ID, reversal); err != nil {
+			return fmt.Errorf("reverse_acquirer_sale: failed correcting the fee of installment %d: %w", inst.InstallmentNumber, err)
+		}
+	}
+	return nil
 }
 
 func selectInstallments(all []domain.Installment, numbers []int) ([]domain.Installment, error) {
