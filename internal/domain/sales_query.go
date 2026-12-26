@@ -40,6 +40,8 @@ type SaleListFilter struct {
 	Statuses     []SaleStatus
 	From         *time.Time
 	To           *time.Time
+	ReversedFrom *time.Time // day it was undone
+	ReversedTo   *time.Time
 	Limit        int
 	Offset       int
 }
@@ -69,7 +71,9 @@ type SaleView struct {
 	// About the installments cancelled or charged back, only when there are any.
 	ReversedDay    string           `json:"reversedDay,omitempty"` // YYYY-MM-DD in Brazil, of the first one
 	ReversedAmount *decimal.Decimal `json:"reversedAmount,omitempty"`
-	ReturnedFee    *decimal.Decimal `json:"returnedFee,omitempty"` // of those not settled yet: the acquirer keeps the fee of the others
+	ReturnedFee    *decimal.Decimal `json:"returnedFee,omitempty"`
+	LostFee        *decimal.Decimal `json:"lostFee,omitempty"`      // the rest of their fee, which the acquirer kept
+	PendingDebit   *decimal.Decimal `json:"pendingDebit,omitempty"` // what the acquirer has not taken from a deposit yet
 }
 
 // SaleDetail is a sale with its installments.
@@ -147,8 +151,22 @@ type SalesQueryRepository interface {
 	ListSales(ctx context.Context, filter SaleListFilter) ([]SaleView, *SalesTotals, error)
 	// ReportSales sums the sales by month, connection and kind, the oldest month first.
 	ReportSales(ctx context.Context, filter SalesReportFilter) ([]SalesSlice, error)
+	// ReportLosses sums the sales undone by month, connection and reason, the oldest month first.
+	ReportLosses(ctx context.Context, filter SalesReportFilter) ([]LossSlice, error)
 	// ListSaleChanges returns sales of every company, the ones that changed first first.
 	ListSaleChanges(ctx context.Context, cursor SaleChangeCursor, limit int) ([]SaleChange, error)
 	// GetSale returns ErrSaleNotFound when the sale is not of the company.
 	GetSale(ctx context.Context, companyID, id string) (*SaleDetail, error)
+}
+
+// LossSlice sums the sales undone in a month for the same reason, through one connection.
+type LossSlice struct {
+	Month          string          `json:"month"` // YYYY-MM in which they were undone
+	ConnectionID   string          `json:"connectionId"`
+	Acquirer       AcquirerType    `json:"acquirer"`
+	Status         SaleStatus      `json:"status"` // CANCELLED or CHARGEBACK
+	Count          int             `json:"count"`
+	ReversedAmount decimal.Decimal `json:"reversedAmount"` // gross
+	LostFee        decimal.Decimal `json:"lostFee"`
+	PendingDebit   decimal.Decimal `json:"pendingDebit"`
 }

@@ -160,6 +160,28 @@ func (h *ConnectionHandler) ReplaceAgreedRates(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+// ReplaceReversalRule stores when the acquirer gives the fee of an undone sale back.
+func (h *ConnectionHandler) ReplaceReversalRule(c *fiber.Ctx) error {
+	if h.repo == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "database repository is not available"})
+	}
+	var rule domain.ReversalRule
+	if err := c.BodyParser(&rule); err != nil {
+		return badRequest(c, "invalid request body JSON")
+	}
+	if err := rule.Validate(); err != nil {
+		return badRequest(c, err.Error())
+	}
+	err := h.repo.ReplaceReversalRule(c.Context(), c.Params("id"), rule)
+	switch {
+	case errors.Is(err, domain.ErrConnectionNotFound):
+		return notFound(c, err.Error())
+	case err != nil:
+		return queryError(c, err)
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 // WithSecretReplacement wires the credentials change. Without it, the endpoint answers 503.
 func (h *ConnectionHandler) WithSecretReplacement(handler *command.ReplaceConnectionSecretHandler) *ConnectionHandler {
 	h.replaceSecretHandler = handler

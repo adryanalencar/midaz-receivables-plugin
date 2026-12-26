@@ -22,6 +22,8 @@ type SettlementDeductionItem struct {
 	ChargedBy   string          `json:"chargedBy"`   // e.g. "SUMUP", "PAGBANK"
 	Description string          `json:"description"` // e.g. "Monthly POS Terminal Rental"
 	Amount      decimal.Decimal `json:"amount"`
+	// ReceivableCode is the installment undone that the acquirer is taking back, in a CHARGEBACK.
+	ReceivableCode string `json:"receivableCode,omitempty"`
 }
 
 // SettleMatchedReceivableInput is sent by the external reconciler once it has decided that a
@@ -197,9 +199,14 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 		resolvedInstallments = append(resolvedInstallments, inst)
 	}
 
+	debits, err := h.debits(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+
 	// The settlement is already in Midaz: finish whatever a previous call left undone.
 	if alreadyReconciled > 0 {
-		return h.finishSettlement(ctx, input, &SettlementResult{MidazTransactionID: postedTxID, AlreadySettled: true}, resolvedInstallments, settlementDate)
+		return h.finishSettlement(ctx, input, &SettlementResult{MidazTransactionID: postedTxID, AlreadySettled: true}, resolvedInstallments, debits, settlementDate)
 	}
 
 	mdrAccountAlias := parentAccount.MDRRevenueAccountAlias
@@ -307,12 +314,42 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 		return nil, fmt.Errorf("settle_matched_receivable: failed posting multi-source settlement to Midaz: %w", err)
 	}
 
-	return h.finishSettlement(ctx, input, &SettlementResult{MidazTransactionID: settleTxID}, resolvedInstallments, settlementDate)
+	return h.finishSettlement(ctx, input, &SettlementResult{MidazTransactionID: settleTxID}, resolvedInstallments, debits, settlementDate)
+}
+
+// debits returns the installments undone that the acquirer takes back in this deposit. Each one is taken once
+// and for what it still owes: a merchant may have corrected the amount after the reconciler read it.
+func (h *SettleMatchedReceivableHandler) debits(ctx context.Context, input SettleMatchedReceivableInput) ([]*domain.Installment, error) {
+	var debits []*domain.Installment
+	for _, ded := range input.Deductions {
+		if ded.ReceivableCode == "" {
+			continue
+		}
+		ref, err := domain.ParseDeterministicReceivableCode(ded.ReceivableCode)
+		if err != nil {
+			return nil, fmt.Errorf("%w: failed parsing receivable code %s: %w", ErrSettlementConflict, ded.ReceivableCode, err)
+		}
+		inst, err := h.repo.FindInstallmentByReceivableCode(ctx, ref.ConnectionID, ref.Acquirer, ref.NSU, ref.InstallmentNumber)
+		if errors.Is(err, domain.ErrInstallmentNotFound) || errors.Is(err, domain.ErrInstallmentAmbiguous) {
+			return nil, fmt.Errorf("%w: %s: %w", ErrSettlementConflict, ded.ReceivableCode, err)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("settle_matched_receivable: database query failed: %w", err)
+		}
+		if inst == nil || inst.AcquirerDebitAmount == nil || !inst.AcquirerDebitAmount.Round(2).Equal(ded.Amount) {
+			return nil, fmt.Errorf("%w: installment %s does not owe %s", ErrSettlementConflict, ded.ReceivableCode, ded.Amount.StringFixed(2))
+		}
+		if inst.DebitReconciliationID != nil && *inst.DebitReconciliationID != input.ReconciliationID {
+			return nil, fmt.Errorf("%w: installment %s was already taken back by reconciliation %q", ErrSettlementConflict, ded.ReceivableCode, *inst.DebitReconciliationID)
+		}
+		debits = append(debits, inst)
+	}
+	return debits, nil
 }
 
 // finishSettlement runs the steps that follow the Midaz posting: marking installments as reconciled
 // and telling Open Finance which transaction wrote off the sales of the deposit.
-func (h *SettleMatchedReceivableHandler) finishSettlement(ctx context.Context, input SettleMatchedReceivableInput, result *SettlementResult, installments []*domain.Installment, settlementDate time.Time) (*SettlementResult, error) {
+func (h *SettleMatchedReceivableHandler) finishSettlement(ctx context.Context, input SettleMatchedReceivableInput, result *SettlementResult, installments, debits []*domain.Installment, settlementDate time.Time) (*SettlementResult, error) {
 	settleTxID := result.MidazTransactionID
 
 	// 4. Mark each installment as RECONCILED in repository.
@@ -321,6 +358,12 @@ func (h *SettleMatchedReceivableHandler) finishSettlement(ctx context.Context, i
 	for _, inst := range installments {
 		if err := h.repo.MarkInstallmentReconciled(ctx, inst.ID, settleTxID, input.ReconciliationID, settlementDate); err != nil {
 			followUpErrs = append(followUpErrs, fmt.Errorf("mark installment %s as reconciled (settlement tx %s): %w", inst.ID, settleTxID, err))
+		}
+	}
+
+	for _, inst := range debits {
+		if err := h.repo.MarkDebitTaken(ctx, inst.ID, input.ReconciliationID, settlementDate); err != nil {
+			followUpErrs = append(followUpErrs, fmt.Errorf("mark debit of installment %s as taken (settlement tx %s): %w", inst.ID, settleTxID, err))
 		}
 	}
 

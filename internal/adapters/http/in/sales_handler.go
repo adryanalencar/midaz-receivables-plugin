@@ -1,6 +1,7 @@
 package in
 
 import (
+	"context"
 	"errors"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ func RegisterSalesRoutes(app *fiber.App, h *SalesHandler) {
 	app.Get("/v1/sales", h.ready, h.ListSales)
 	app.Get("/v1/sales/:id", h.ready, h.GetSale)
 	app.Get("/v1/reports/sales", h.ready, h.ReportSales)
+	app.Get("/v1/reports/losses", h.ready, h.ReportLosses)
 }
 
 func (h *SalesHandler) ready(c *fiber.Ctx) error {
@@ -55,7 +57,7 @@ func (h *SalesHandler) ListAgenda(c *fiber.Ctx) error {
 }
 
 // ListSales returns one page of sales, newest first.
-// Query params: connectionId, status (one or more, comma separated), nsu, from, to (YYYY-MM-DD), limit, offset.
+// Query params: connectionId, status (one or more, comma separated), nsu, from, to, reversedFrom, reversedTo (YYYY-MM-DD), limit, offset.
 func (h *SalesHandler) ListSales(c *fiber.Ctx) error {
 	filter := domain.SaleListFilter{CompanyID: callerCompany(c), NSU: strings.TrimSpace(c.Query("nsu"))}
 
@@ -72,7 +74,8 @@ func (h *SalesHandler) ListSales(c *fiber.Ctx) error {
 			filter.Statuses = append(filter.Statuses, status)
 		}
 	}
-	if name := queryDays(c, &filter.From, &filter.To); name != "" {
+	if name := queryDays(c, map[string]**time.Time{"from": &filter.From, "to": &filter.To,
+		"reversedFrom": &filter.ReversedFrom, "reversedTo": &filter.ReversedTo}); name != "" {
 		return badRequest(c, name+" must be YYYY-MM-DD")
 	}
 	for name, target := range map[string]*int{"limit": &filter.Limit, "offset": &filter.Offset} {
@@ -95,15 +98,25 @@ func (h *SalesHandler) ListSales(c *fiber.Ctx) error {
 // ReportSales returns the sales summed by month, connection and kind, with the fee charged and the agreed one.
 // Query params: connectionId, from, to (YYYY-MM-DD).
 func (h *SalesHandler) ReportSales(c *fiber.Ctx) error {
+	return report(c, h.repo.ReportSales)
+}
+
+// ReportLosses returns the sales undone summed by month, connection and reason, with the fees lost.
+// Query params: connectionId, from, to (YYYY-MM-DD, of the day they were undone).
+func (h *SalesHandler) ReportLosses(c *fiber.Ctx) error {
+	return report(c, h.repo.ReportLosses)
+}
+
+func report[T any](c *fiber.Ctx, read func(context.Context, domain.SalesReportFilter) ([]T, error)) error {
 	filter := domain.SalesReportFilter{CompanyID: callerCompany(c)}
 	var ok bool
 	if filter.ConnectionID, ok = queryUUID(c, "connectionId"); !ok {
 		return badRequest(c, "connectionId must be a UUID")
 	}
-	if name := queryDays(c, &filter.From, &filter.To); name != "" {
+	if name := queryDays(c, map[string]**time.Time{"from": &filter.From, "to": &filter.To}); name != "" {
 		return badRequest(c, name+" must be YYYY-MM-DD")
 	}
-	items, err := h.repo.ReportSales(c.Context(), filter)
+	items, err := read(c.Context(), filter)
 	if err != nil {
 		return queryError(c, err)
 	}
@@ -148,9 +161,9 @@ func (h *SalesHandler) GetSale(c *fiber.Ctx) error {
 	return c.JSON(sale)
 }
 
-// queryDays reads the optional from and to, and returns the name of the one that is not a day.
-func queryDays(c *fiber.Ctx, from, to **time.Time) string {
-	for name, target := range map[string]**time.Time{"from": from, "to": to} {
+// queryDays reads optional days, and returns the name of one that is not a day.
+func queryDays(c *fiber.Ctx, targets map[string]**time.Time) string {
+	for name, target := range targets {
 		if raw := strings.TrimSpace(c.Query(name)); raw != "" {
 			day, err := time.Parse("2006-01-02", raw)
 			if err != nil {

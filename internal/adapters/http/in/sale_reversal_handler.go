@@ -23,6 +23,7 @@ func NewSaleReversalHandler(cfg *bootstrap.Config, reverseHandler *command.Rever
 type saleReversalRequest struct {
 	Reason             string `json:"reason"`
 	InstallmentNumbers []int  `json:"installmentNumbers"`
+	FeeReturned        *bool  `json:"feeReturned"`
 }
 
 // CancelSale handles POST /v1/connections/:id/sales/:nsu/cancel.
@@ -57,6 +58,7 @@ func (h *SaleReversalHandler) reverse(c *fiber.Ctx, kind domain.ReversalKind) er
 		Kind:               kind,
 		Reason:             req.Reason,
 		InstallmentNumbers: req.InstallmentNumbers,
+		FeeReturned:        req.FeeReturned,
 	})
 	switch {
 	case errors.Is(err, command.ErrReverseSaleNotFound):
@@ -77,6 +79,29 @@ func (h *SaleReversalHandler) reverse(c *fiber.Ctx, kind domain.ReversalKind) er
 	})
 }
 
+// SetFeeReturned handles PUT /v1/connections/:id/sales/:nsu/fee-returned, for a sale already undone.
+func (h *SaleReversalHandler) SetFeeReturned(c *fiber.Ctx) error {
+	if h.reverseHandler == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "sale reversal is not available (database not connected)"})
+	}
+	var req struct {
+		Returned *bool `json:"returned"`
+	}
+	if err := c.BodyParser(&req); err != nil || req.Returned == nil {
+		return badRequest(c, "returned must be true or false")
+	}
+	err := h.reverseHandler.SetFeeReturned(c.Context(), c.Params("id"), c.Params("nsu"), *req.Returned)
+	switch {
+	case errors.Is(err, command.ErrReverseSaleNotFound):
+		return notFound(c, err.Error())
+	case errors.Is(err, command.ErrReverseDebitTaken), errors.Is(err, command.ErrReverseNothingUndone):
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+	case err != nil:
+		return queryError(c, err)
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 // RegisterSaleReversalRoutes adds the manual cancellation / chargeback routes to the app.
 func RegisterSaleReversalRoutes(app *fiber.App, handler *SaleReversalHandler) {
 	if app == nil || handler == nil {
@@ -84,4 +109,5 @@ func RegisterSaleReversalRoutes(app *fiber.App, handler *SaleReversalHandler) {
 	}
 	app.Post("/v1/connections/:id/sales/:nsu/cancel", handler.CancelSale)
 	app.Post("/v1/connections/:id/sales/:nsu/chargeback", handler.ChargebackSale)
+	app.Put("/v1/connections/:id/sales/:nsu/fee-returned", handler.SetFeeReturned)
 }

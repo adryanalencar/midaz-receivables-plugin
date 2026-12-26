@@ -62,6 +62,12 @@ Receivables plus `surplus` and `feeExcess` minus `deductions` must equal the dep
 
 Sales whose fee came from the agreed rates (`feeEstimated` in the installments) are corrected with the fee the deposit reveals: above the agreed rate, a deduction of type `MDR_ADJUSTMENT`; below it, `feeExcess`. Both are posted against the MDR account, so it ends with what the acquirer really charged.
 
+### Undone sales and lost fees
+
+The acquirers do not say whether they give the fee of a cancelled or charged-back sale back, so each connection has a rule: `PUT /v1/connections/:id/reversal-rule` with `{"cancellation": "...", "chargeback": "..."}`, each one `ALWAYS`, `BEFORE_DEPOSIT` (the default: only while the installment was not deposited) or `NEVER`. It holds for the next sales undone. `feeReturned` in the body of `/cancel` and `/chargeback` wins over it, and `PUT /v1/connections/:id/sales/:nsu/fee-returned` corrects a sale already undone, until the acquirer takes the amount from a deposit.
+
+The fee that does not come back is the `lostFee` of the installment. `acquirerDebitAmount` is what the acquirer still has to take: the net amount of an installment already deposited plus the lost fee. The reconciler sends the installment as `receivableCode` in the `CHARGEBACK` deduction of the deposit it was taken from; any other amount is refused with `409`. `GET /v1/reports/losses` sums it all by month, connection and reason.
+
 A deduction of type `LOAN_REPAYMENT` is what the acquirer kept to pay back a loan it gave. It is not a fee, so it goes to `@external/BRL` and not to the fees account.
 
 ---

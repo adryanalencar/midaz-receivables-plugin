@@ -81,6 +81,14 @@ func (m *MockRepository) UpdateConnectionCredentials(ctx context.Context, id, cr
 	return args.Error(0)
 }
 
+func (m *MockRepository) ReplaceReversalRule(ctx context.Context, id string, rule domain.ReversalRule) error {
+	return m.Called(ctx, id, rule).Error(0)
+}
+
+func (m *MockRepository) MarkDebitTaken(ctx context.Context, installmentID, reconciliationID string, day time.Time) error {
+	return m.Called(ctx, installmentID, reconciliationID, day).Error(0)
+}
+
 func (m *MockRepository) ReplaceAgreedRates(ctx context.Context, id string, rates []domain.AgreedRate) error {
 	return m.Called(ctx, id, rates).Error(0)
 }

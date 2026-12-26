@@ -106,6 +106,45 @@ func TestEveryRouteWorks(t *testing.T) {
 	e.call("", "POST", "/v1/internal/settlements", settlement, 200) // repeating is safe
 	require.Empty(t, items(e.call(s.company, "GET", "/v1/installments?status=PENDING_SETTLEMENT&connectionId="+s.sumup, "", 200)))
 
+	// A sale undone after its deposit owes what the buyer got back plus the fee the acquirer kept, once.
+	e.call(s.company, "PUT", sumup+"/reversal-rule", `{"cancellation":"NEVER","chargeback":"BEFORE_DEPOSIT"}`, 204)
+	rule := items(e.call(s.company, "GET", "/v1/connections", "", 200))[0].(map[string]any)["reversalRule"]
+	require.Equal(t, map[string]any{"cancellation": "NEVER", "chargeback": "BEFORE_DEPOSIT"}, rule)
+	losses := func(status string) []any {
+		t.Helper()
+		for _, item := range items(e.call(s.company, "GET", "/v1/reports/losses?connectionId="+s.sumup+"&from=2020-01-01", "", 200)) {
+			if loss := item.(map[string]any); loss["status"] == status {
+				return []any{loss["count"], loss["reversedAmount"], loss["lostFee"], loss["pendingDebit"]}
+			}
+		}
+		return nil
+	}
+	require.EqualValues(t, []any{1.0, "100", "0", "0"}, losses("CANCELLED"), "S1 was undone before its deposit")
+	e.call(s.company, "POST", sumup+"/sales/S3/cancel", "", 200)
+	require.EqualValues(t, []any{2.0, "200", "3", "100"}, losses("CANCELLED"))
+	e.call(s.company, "PUT", sumup+"/sales/S3/fee-returned", `{"returned":true}`, 204)
+	require.EqualValues(t, []any{2.0, "200", "0", "97"}, losses("CANCELLED"))
+	e.call(s.company, "PUT", sumup+"/sales/S3/fee-returned", `{"returned":false}`, 204)
+	require.Len(t, items(e.call(s.company, "GET", "/v1/sales?reversedFrom=2020-01-01", "", 200)), 3)
+	require.Empty(t, items(e.call(s.company, "GET", "/v1/sales?reversedTo=2020-01-01", "", 200)))
+
+	e.sales = append(e.sales, transaction("S4", "SUCCESSFUL"), transaction("S5", "SUCCESSFUL"))
+	s.sync()
+	var paid []string
+	for _, item := range items(e.call(s.company, "GET", "/v1/installments?status=PENDING_SETTLEMENT&connectionId="+s.sumup, "", 200)) {
+		paid = append(paid, quoted(`{"receivableCode":%q}`, field(item, "receivableCode")))
+	}
+	require.Len(t, paid, 2)
+	netted := func(deposit, debit string) string {
+		return quoted(`{"bankTransactionId":"BANK-2","reconciliationId":"R2","totalDepositAmount":%q,"settlementDate":"2026-12-20T00:00:00Z","items":[%s],
+			"deductions":[{"feeType":"CHARGEBACK","chargedBy":"SUMUP","description":"S3","amount":%q,"receivableCode":%q}]}`, deposit, strings.Join(paid, ","), debit, field(left[0], "receivableCode"))
+	}
+	e.call("", "POST", "/v1/internal/settlements", netted("97", "97"), 409) // not what it owes
+	e.call("", "POST", "/v1/internal/settlements", netted("94", "100"), 200)
+	e.call("", "POST", "/v1/internal/settlements", netted("94", "100"), 200)
+	require.EqualValues(t, []any{2.0, "200", "3", "0"}, losses("CANCELLED"))
+	e.call(s.company, "PUT", sumup+"/sales/S3/fee-returned", `{"returned":true}`, 409)
+
 	hook := func(acquirer, id, body string, headers map[string]string) {
 		t.Helper()
 		e.with(request{method: "POST", path: "/v1/webhooks/" + acquirer + "/" + id, body: body, headers: headers}, 200)
@@ -164,6 +203,7 @@ func TestRoutesRefuseWhatIsNotTheirs(t *testing.T) {
 	assert.Empty(t, items(e.call(other.company, "GET", "/v1/sales", "", 200)))
 	assert.Empty(t, items(e.call(other.company, "GET", "/v1/agenda", "", 200)))
 	assert.Empty(t, items(e.call(other.company, "GET", "/v1/reports/sales", "", 200)))
+	assert.Empty(t, items(e.call(other.company, "GET", "/v1/reports/losses", "", 200)))
 	assert.Empty(t, items(e.call(other.company, "GET", "/v1/installments", "", 200)))
 }
 
@@ -177,10 +217,10 @@ func TestBadInputIsNeverAServerError(t *testing.T) {
 
 	ids := []string{"x", uuid.NewString(), "%00", "%ff", strings.Repeat("9", 300)}
 	values := append([]string{"-1", "99999999999999999999", "0000-00-00", "0000-01-01", "9999-12-31", "2026-02-30", "'"}, ids...)
-	params := []string{"accountId", "connectionId", "status", "acquirer", "from", "to", "start_date", "end_date", "limit", "offset", "nsu", "since", "afterId"}
+	params := []string{"accountId", "connectionId", "status", "acquirer", "from", "to", "start_date", "end_date", "limit", "offset", "nsu", "since", "afterId", "reversedFrom", "reversedTo"}
 	bodies := []string{"", "{", "[]", "null", `"x"`, "{}", `{"secret":"\u0000"}`, `{"rates":[{"paymentMethod":"CREDIT_CARD","cardBrand":"\u0000","installmentsFrom":1,"installmentsTo":1,"rate":"1"}]}`,
 		`{"alias":"\u0000","name":"\u0000"}`, `{"alias":"nova","name":"\u0000","motherAccountAlias":"@mother` + s.company[:8] + `"}`,
-		`{"reason":"\u0000"}`, `{"installmentNumbers":[99]}`,
+		`{"reason":"\u0000"}`, `{"installmentNumbers":[99]}`, `{"returned":true}`, `{"cancellation":"\u0000","chargeback":"x"}`,
 		quoted(`{"acquirer":"SUMUP","displayName":"\u0000","anotherAccount":true,"credentials":{"api_key":%q},%s}`, acquirerKey, rates),
 		quoted(`{"acquirer":"SUMUP","displayName":%q,"anotherAccount":true,"credentials":{"api_key":%q},%s}`, strings.Repeat("a", 1000), acquirerKey, rates),
 		`{"bankTransactionId":"\u0000","items":[{"receivableCode":"\u0000"}]}`,

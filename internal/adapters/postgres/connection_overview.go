@@ -19,7 +19,7 @@ func (r *Repository) ListConnectionOverviews(ctx context.Context, companyID stri
 		       c.auto_sync_enabled, c.sync_interval_minutes, c.last_sync_at, COALESCE(c.last_sync_status, ''),
 		       c.last_sync_error, c.created_at, c.updated_at,
 		       open.amount, open.overdue, upcoming.day, upcoming.amount,
-		       recent.count, recent.gross, recent.fee, recent.fees, c.agreed_rates
+		       recent.count, recent.gross, recent.fee, recent.fees, c.agreed_rates, c.reversal_rule
 		FROM acquirer_connections c
 		JOIN receivables_accounts a ON a.id = c.receivables_account_id
 		CROSS JOIN today
@@ -68,13 +68,13 @@ func (r *Repository) ListConnectionOverviews(ctx context.Context, companyID stri
 	for rows.Next() {
 		var o domain.ConnectionOverview
 		var nextAmount decimal.NullDecimal
-		var fees, agreed []byte
+		var fees, agreed, rule []byte
 		if err := rows.Scan(
 			&o.ID, &o.ReceivablesAccountID, &o.AcquirerType, &o.DisplayName, &o.Status,
 			&o.AutoSyncEnabled, &o.SyncIntervalMinutes, &o.LastSyncAt, &o.LastSyncStatus,
 			&o.LastSyncError, &o.CreatedAt, &o.UpdatedAt,
 			&o.Receivable.Amount, &o.Receivable.OverdueAmount, &o.Receivable.NextDate, &nextAmount,
-			&o.RecentSales.Count, &o.RecentSales.GrossAmount, &o.RecentSales.FeeAmount, &fees, &agreed,
+			&o.RecentSales.Count, &o.RecentSales.GrossAmount, &o.RecentSales.FeeAmount, &fees, &agreed, &rule,
 		); err != nil {
 			return nil, fmt.Errorf("repository: failed to scan connection overview: %w", err)
 		}
@@ -83,6 +83,9 @@ func (r *Repository) ListConnectionOverviews(ctx context.Context, companyID stri
 		}
 		if err := json.Unmarshal(agreed, &o.AgreedRates); err != nil {
 			return nil, fmt.Errorf("repository: failed to read agreed rates: %w", err)
+		}
+		if err := json.Unmarshal(rule, &o.Reversal); err != nil {
+			return nil, fmt.Errorf("repository: failed to read reversal rule: %w", err)
 		}
 		if nextAmount.Valid {
 			o.Receivable.NextAmount = &nextAmount.Decimal
@@ -99,13 +102,27 @@ func (r *Repository) ReplaceAgreedRates(ctx context.Context, id string, rates []
 	if err != nil {
 		return err
 	}
-	res, err := r.db.ExecContext(ctx, `UPDATE acquirer_connections SET agreed_rates = $2, updated_at = NOW() WHERE id = $1`, id, table)
+	return r.replaceSetting(ctx, id, "agreed_rates", table)
+}
+
+// ReplaceReversalRule stores when the acquirer gives the fee back. It holds for the next sales undone.
+func (r *Repository) ReplaceReversalRule(ctx context.Context, id string, rule domain.ReversalRule) error {
+	value, err := json.Marshal(rule)
 	if err != nil {
-		return fmt.Errorf("repository: failed to update agreed rates: %w", err)
+		return fmt.Errorf("repository: failed to serialize reversal rule: %w", err)
+	}
+	return r.replaceSetting(ctx, id, "reversal_rule", string(value))
+}
+
+// replaceSetting writes a JSON column of a connection. column is never what a caller of the API sent.
+func (r *Repository) replaceSetting(ctx context.Context, id, column, value string) error {
+	res, err := r.db.ExecContext(ctx, `UPDATE acquirer_connections SET `+column+` = $2, updated_at = NOW() WHERE id = $1`, id, value)
+	if err != nil {
+		return fmt.Errorf("repository: failed to update %s: %w", column, err)
 	}
 	rows, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("repository: failed to update agreed rates: %w", err)
+		return fmt.Errorf("repository: failed to update %s: %w", column, err)
 	}
 	if rows == 0 {
 		return ErrConnectionNotFound

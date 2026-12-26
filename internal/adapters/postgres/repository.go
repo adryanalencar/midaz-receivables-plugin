@@ -189,7 +189,7 @@ func (r *Repository) FindAcquirerConnectionByID(ctx context.Context, id string) 
 		SELECT id, receivables_account_id, acquirer_type, display_name,
 		       credentials_encrypted, status, auto_sync_enabled, sync_interval_minutes,
 		       last_sync_at, last_sync_status, last_sync_error,
-		       created_at, updated_at, agreed_rates
+		       created_at, updated_at, agreed_rates, reversal_rule
 		FROM acquirer_connections
 		WHERE id = $1
 	`
@@ -197,13 +197,13 @@ func (r *Repository) FindAcquirerConnectionByID(ctx context.Context, id string) 
 	var conn domain.AcquirerConnection
 	var lastSyncAt sql.NullTime
 	var lastSyncStatus, lastSyncError sql.NullString
-	var rates []byte
+	var rates, rule []byte
 
 	err := r.db.QueryRowContext(ctx, query, id).Scan(
 		&conn.ID, &conn.ReceivablesAccountID, &conn.AcquirerType, &conn.DisplayName,
 		&conn.CredentialsEncrypted, &conn.Status, &conn.AutoSyncEnabled, &conn.SyncIntervalMinutes,
 		&lastSyncAt, &lastSyncStatus, &lastSyncError,
-		&conn.CreatedAt, &conn.UpdatedAt, &rates,
+		&conn.CreatedAt, &conn.UpdatedAt, &rates, &rule,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -213,6 +213,9 @@ func (r *Repository) FindAcquirerConnectionByID(ctx context.Context, id string) 
 	}
 	if err := json.Unmarshal(rates, &conn.AgreedRates); err != nil {
 		return nil, fmt.Errorf("repository: failed to read agreed rates: %w", err)
+	}
+	if err := json.Unmarshal(rule, &conn.ReversalRule); err != nil {
+		return nil, fmt.Errorf("repository: failed to read reversal rule: %w", err)
 	}
 
 	if lastSyncAt.Valid {
@@ -565,7 +568,7 @@ func (r *Repository) FindInstallmentByReceivableCode(ctx context.Context, connec
 		       gross_amount, mdr_fee, net_amount,
 		       expected_settlement_date, actual_settlement_date, status,
 		       midaz_receivable_tx_id, midaz_settlement_tx_id,
-		       reconciliation_id,
+		       reconciliation_id, acquirer_debit_amount, debit_reconciliation_id,
 		       created_at, updated_at
 		FROM receivables_installments
 		WHERE acquirer = $1 AND nsu = $2 AND installment_number = $3 AND ($4 = '' OR connection_id = NULLIF($4, '')::uuid)
@@ -594,7 +597,7 @@ func (r *Repository) FindInstallmentByReceivableCode(ctx context.Context, connec
 		&inst.GrossAmount, &inst.MDRFee, &inst.NetAmount,
 		&inst.ExpectedSettlementDate, &actualSettlementDate, &inst.Status,
 		&midazRecTxID, &midazSettleTxID,
-		&reconciliationID,
+		&reconciliationID, &inst.AcquirerDebitAmount, &inst.DebitReconciliationID,
 		&inst.CreatedAt, &inst.UpdatedAt,
 	)
 	if err != nil {
@@ -710,6 +713,7 @@ func (r *Repository) ListInstallmentsBySale(ctx context.Context, connectionID, n
 		       midaz_receivable_tx_id, midaz_settlement_tx_id,
 		       reconciliation_id,
 		       midaz_funding_tx_id, reversal_reason, reversed_at, acquirer_debit_amount,
+		       lost_fee, debit_reconciliation_id, debited_at,
 		       created_at, updated_at
 		FROM receivables_installments
 		WHERE connection_id = $1 AND nsu = $2
@@ -737,6 +741,7 @@ func (r *Repository) ListInstallmentsBySale(ctx context.Context, connectionID, n
 			&midazRecTxID, &midazSettleTxID,
 			&reconciliationID,
 			&fundingTxID, &reversalReason, &reversedAt, &debitAmount,
+			&inst.LostFee, &inst.DebitReconciliationID, &inst.DebitedAt,
 			&inst.CreatedAt, &inst.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("repository: failed to scan installment: %w", err)
@@ -785,6 +790,7 @@ func (r *Repository) MarkInstallmentReversed(ctx context.Context, installmentID 
 		    reversal_reason = $3,
 		    reversed_at = $4,
 		    acquirer_debit_amount = $5,
+		    lost_fee = $6,
 		    updated_at = NOW()
 		WHERE id = $1
 	`
@@ -794,7 +800,7 @@ func (r *Repository) MarkInstallmentReversed(ctx context.Context, installmentID 
 		debitAmount = decimal.NullDecimal{Decimal: *reversal.AcquirerDebitAmount, Valid: true}
 	}
 
-	res, err := r.db.ExecContext(ctx, query, installmentID, reversal.Status, reversal.Reason, reversal.ReversedAt, debitAmount)
+	res, err := r.db.ExecContext(ctx, query, installmentID, reversal.Status, reversal.Reason, reversal.ReversedAt, debitAmount, reversal.LostFee)
 	if err != nil {
 		return fmt.Errorf("repository: failed to mark installment reversed: %w", err)
 	}
@@ -804,6 +810,19 @@ func (r *Repository) MarkInstallmentReversed(ctx context.Context, installmentID 
 		return ErrInstallmentNotFound
 	}
 
+	return nil
+}
+
+// MarkDebitTaken records the deposit the acquirer took AcquirerDebitAmount from.
+func (r *Repository) MarkDebitTaken(ctx context.Context, installmentID, reconciliationID string, day time.Time) error {
+	res, err := r.db.ExecContext(ctx, `UPDATE receivables_installments
+		SET debit_reconciliation_id = $2, debited_at = $3, updated_at = NOW() WHERE id = $1`, installmentID, reconciliationID, day)
+	if err != nil {
+		return fmt.Errorf("repository: failed to mark debit taken: %w", err)
+	}
+	if rows, err := res.RowsAffected(); err != nil || rows == 0 {
+		return ErrInstallmentNotFound
+	}
 	return nil
 }
 
@@ -875,7 +894,7 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 		       i.gross_amount, i.mdr_fee, i.net_amount,
 		       i.expected_settlement_date, i.actual_settlement_date, i.status,
 		       i.midaz_receivable_tx_id, i.midaz_settlement_tx_id,
-		       i.reconciliation_id, i.reversal_reason, i.reversed_at, i.acquirer_debit_amount,
+		       i.reconciliation_id, i.reversal_reason, i.reversed_at, i.acquirer_debit_amount, i.lost_fee, i.debit_reconciliation_id, i.debited_at,
 		       i.created_at, i.updated_at,
 		       s.sale_date, s.payment_method, s.card_brand, s.installments_count, s.fee_estimated
 		FROM (
@@ -914,7 +933,7 @@ func (r *Repository) GetReceivablesCalendar(ctx context.Context, filter domain.C
 			&inst.GrossAmount, &inst.MDRFee, &inst.NetAmount,
 			&inst.ExpectedSettlementDate, &actualSettlementDate, &inst.Status,
 			&midazRecTxID, &midazSettleTxID,
-			&reconciliationID, &reversalReason, &reversedAt, &acquirerDebit,
+			&reconciliationID, &reversalReason, &reversedAt, &acquirerDebit, &inst.LostFee, &inst.DebitReconciliationID, &inst.DebitedAt,
 			&inst.CreatedAt, &inst.UpdatedAt,
 			&saleDate, &paymentMethod, &cardBrand, &installmentsCount, &feeEstimated,
 		); err != nil {

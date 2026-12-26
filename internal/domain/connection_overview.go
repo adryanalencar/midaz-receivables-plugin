@@ -16,6 +16,7 @@ type ConnectionOverview struct {
 	RecentSales SalesSummary      `json:"recentSales"`
 	Fees        []SalesFee        `json:"fees"`
 	AgreedRates []AgreedRate      `json:"agreedRates"`
+	Reversal    ReversalRule      `json:"reversalRule"`
 }
 
 // ReceivableSummary covers the installments not settled yet, in net amounts.

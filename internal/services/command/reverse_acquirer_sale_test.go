@@ -19,6 +19,8 @@ func strPtr(s string) *string { return &s }
 var fixedNow = time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 
 func newReverseHandler(repo *MockRepository, midaz *MockMidazClient) *ReverseAcquirerSaleHandler {
+	repo.On("FindAcquirerConnectionByID", mock.Anything, "conn_1").Return(&domain.AcquirerConnection{ID: "conn_1",
+		ReversalRule: domain.ReversalRule{Cancellation: domain.FeeReturnBeforeDeposit, Chargeback: domain.FeeReturnBeforeDeposit}}, nil).Maybe()
 	h := NewReverseAcquirerSaleHandler(repo, midaz, &bootstrap.Config{})
 	h.now = func() time.Time { return fixedNow }
 	return h
@@ -119,7 +121,7 @@ func TestReverseAcquirerSale_SettledChargebackRecordsDebtOnly(t *testing.T) {
 	repo.On("ListInstallmentsBySale", mock.Anything, "conn_1", "NSU1").Return([]domain.Installment{inst}, nil)
 	repo.On("MarkInstallmentReversed", mock.Anything, "inst_1", mock.MatchedBy(func(r domain.InstallmentReversal) bool {
 		return r.Status == domain.InstallmentStatusChargeback &&
-			r.AcquirerDebitAmount != nil && r.AcquirerDebitAmount.Equal(decimal.NewFromInt(100))
+			r.AcquirerDebitAmount != nil && r.AcquirerDebitAmount.Equal(decimal.NewFromInt(100)) && r.LostFee.Equal(decimal.NewFromInt(3))
 	})).Return(nil)
 
 	results, err := newReverseHandler(repo, midaz).Execute(context.Background(), baseInput(domain.ReversalKindChargeback))
@@ -190,4 +192,65 @@ func TestReverseAcquirerSale_Errors(t *testing.T) {
 		require.Error(t, err)
 		repo.AssertNotCalled(t, "MarkInstallmentReversed", mock.Anything, mock.Anything, mock.Anything)
 	})
+}
+
+// TestReversalCost: a sale of 100 with a fee of 3, so 97 were deposited. What was lost plus what was given back is what
+// the merchant is left without.
+func TestReversalCost(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rule       domain.FeeReturn
+		deposited  bool
+		lost, owed int64
+	}{
+		"waiting, fee returned":   {domain.FeeReturnAlways, false, 0, 0},
+		"waiting, usual rule":     {domain.FeeReturnBeforeDeposit, false, 0, 0},
+		"waiting, fee kept":       {domain.FeeReturnNever, false, 3, 3},
+		"deposited, fee returned": {domain.FeeReturnAlways, true, 0, 97},
+		"deposited, usual rule":   {domain.FeeReturnBeforeDeposit, true, 3, 100},
+		"deposited, fee kept":     {domain.FeeReturnNever, true, 3, 100},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst := pendingInstallment(1, nil, nil)
+			if tc.deposited {
+				inst.MidazSettlementTxID = strPtr("settle_tx")
+			}
+			for kind, rule := range map[domain.ReversalKind]domain.ReversalRule{
+				domain.ReversalKindCancellation: {Cancellation: tc.rule},
+				domain.ReversalKindChargeback:   {Chargeback: tc.rule},
+			} {
+				lost, debit := inst.ReversalCost(rule.ReturnsFee(kind, inst.Deposited()))
+				assert.Equal(t, decimal.NewFromInt(tc.lost).String(), lost.String())
+				if tc.owed == 0 {
+					assert.Nil(t, debit)
+				} else {
+					assert.Equal(t, decimal.NewFromInt(tc.owed).String(), debit.String())
+				}
+			}
+		})
+	}
+}
+
+func TestSetFeeReturned(t *testing.T) {
+	undone := pendingInstallment(1, strPtr("rec_tx"), nil)
+	undone.Status, undone.MidazSettlementTxID, undone.ReversedAt = domain.InstallmentStatusCancelled, strPtr("settle_tx"), &fixedNow
+	run := func(inst domain.Installment) (*MockRepository, error) {
+		repo := new(MockRepository)
+		repo.On("ListInstallmentsBySale", mock.Anything, "conn_1", "NSU1").Return([]domain.Installment{inst, pendingInstallment(2, nil, nil)}, nil)
+		repo.On("MarkInstallmentReversed", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+		return repo, newReverseHandler(repo, new(MockMidazClient)).SetFeeReturned(context.Background(), "conn_1", "NSU1", true)
+	}
+
+	repo, err := run(undone)
+	require.NoError(t, err)
+	repo.AssertNumberOfCalls(t, "MarkInstallmentReversed", 1) // the other installment is still a sale
+	repo.AssertCalled(t, "MarkInstallmentReversed", mock.Anything, "inst_1", mock.MatchedBy(func(r domain.InstallmentReversal) bool {
+		return r.Status == domain.InstallmentStatusCancelled && r.ReversedAt.Equal(fixedNow) && r.LostFee.IsZero() && r.AcquirerDebitAmount.Equal(decimal.NewFromInt(97))
+	}))
+
+	taken := undone
+	taken.DebitReconciliationID = strPtr("decision")
+	_, err = run(taken)
+	require.ErrorIs(t, err, ErrReverseDebitTaken)
+	_, err = run(pendingInstallment(1, nil, nil))
+	require.ErrorIs(t, err, ErrReverseNothingUndone)
 }

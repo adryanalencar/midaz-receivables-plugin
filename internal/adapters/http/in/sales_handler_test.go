@@ -34,6 +34,10 @@ func (s *salesRepoStub) ListSales(_ context.Context, filter domain.SaleListFilte
 	return []domain.SaleView{}, &domain.SalesTotals{}, nil
 }
 
+func (s *salesRepoStub) ReportLosses(context.Context, domain.SalesReportFilter) ([]domain.LossSlice, error) {
+	return []domain.LossSlice{}, nil
+}
+
 func (s *salesRepoStub) ReportSales(_ context.Context, filter domain.SalesReportFilter) ([]domain.SalesSlice, error) {
 	s.company = filter.CompanyID
 	return []domain.SalesSlice{}, nil

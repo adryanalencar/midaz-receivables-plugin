@@ -120,12 +120,13 @@ func TestFindAcquirerConnectionByID(t *testing.T) {
 		"id", "receivables_account_id", "acquirer_type", "display_name",
 		"credentials_encrypted", "status", "auto_sync_enabled", "sync_interval_minutes",
 		"last_sync_at", "last_sync_status", "last_sync_error",
-		"created_at", "updated_at", "agreed_rates",
+		"created_at", "updated_at", "agreed_rates", "reversal_rule",
 	}).AddRow(
 		"conn-001", "acc-001", "SUMUP", "SumUp Main POS",
 		"encrypted_base64_payload", "ACTIVE", true, 60,
 		nil, nil, nil,
 		now, now, []byte(`[{"paymentMethod":"PIX","installmentsFrom":1,"installmentsTo":1,"rate":"0.99"}]`),
+		[]byte(`{"cancellation":"NEVER","chargeback":"ALWAYS"}`),
 	)
 
 	mock.ExpectQuery("SELECT (.+) FROM acquirer_connections WHERE id = \\$1").
@@ -139,6 +140,7 @@ func TestFindAcquirerConnectionByID(t *testing.T) {
 	assert.Equal(t, domain.AcquirerSumUp, conn.AcquirerType)
 	assert.Equal(t, "encrypted_base64_payload", conn.CredentialsEncrypted)
 	assert.Len(t, conn.AgreedRates, 1)
+	assert.Equal(t, domain.ReversalRule{Cancellation: domain.FeeReturnNever, Chargeback: domain.FeeReturnAlways}, conn.ReversalRule)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -244,7 +246,7 @@ func TestGetReceivablesCalendar(t *testing.T) {
 		"gross_amount", "mdr_fee", "net_amount",
 		"expected_settlement_date", "actual_settlement_date", "status",
 		"midaz_receivable_tx_id", "midaz_settlement_tx_id",
-		"reconciliation_id", "reversal_reason", "reversed_at", "acquirer_debit_amount",
+		"reconciliation_id", "reversal_reason", "reversed_at", "acquirer_debit_amount", "lost_fee", "debit_reconciliation_id", "debited_at",
 		"created_at", "updated_at",
 		"sale_date", "payment_method", "card_brand", "installments_count", "fee_estimated",
 	}).AddRow(
@@ -252,7 +254,7 @@ func TestGetReceivablesCalendar(t *testing.T) {
 		"SUMUP", "NSU-987654", 1,
 		decimal.NewFromFloat(100.00), decimal.NewFromFloat(3.00), decimal.NewFromFloat(97.00),
 		expectedDate, nil, status,
-		nil, nil, nil, nil, nil, decimal.NewFromFloat(97.00),
+		nil, nil, nil, nil, nil, decimal.NewFromFloat(97.00), decimal.Zero, nil, nil,
 		now, now,
 		now, "CREDIT_CARD", "VISA", 3, true,
 	)
@@ -381,10 +383,10 @@ func TestFindInstallmentByReceivableCode_RefusesAmbiguousCode(t *testing.T) {
 	rows := sqlmock.NewRows([]string{
 		"id", "sale_id", "connection_id", "receivables_account_id", "acquirer", "nsu", "installment_number",
 		"gross_amount", "mdr_fee", "net_amount", "expected_settlement_date", "actual_settlement_date", "status",
-		"midaz_receivable_tx_id", "midaz_settlement_tx_id", "reconciliation_id", "created_at", "updated_at",
+		"midaz_receivable_tx_id", "midaz_settlement_tx_id", "reconciliation_id", "acquirer_debit_amount", "debit_reconciliation_id", "created_at", "updated_at",
 	})
 	for _, conn := range []string{"conn-a", "conn-b"} {
-		rows.AddRow("i-"+conn, "s-"+conn, conn, "acc-"+conn, "SUMUP", "1", 1, "100", "3", "97", now, nil, "PENDING_SETTLEMENT", nil, nil, nil, now, now)
+		rows.AddRow("i-"+conn, "s-"+conn, conn, "acc-"+conn, "SUMUP", "1", 1, "100", "3", "97", now, nil, "PENDING_SETTLEMENT", nil, nil, nil, nil, nil, now, now)
 	}
 	mock.ExpectQuery("FROM receivables_installments").WithArgs("SUMUP", "1", 1, "").WillReturnRows(rows)
 
@@ -403,10 +405,10 @@ func TestListConnectionOverviews_Fees(t *testing.T) {
 		sqlmock.NewRows([]string{
 			"id", "receivables_account_id", "acquirer_type", "display_name", "status", "auto_sync_enabled", "sync_interval_minutes",
 			"last_sync_at", "last_sync_status", "last_sync_error", "created_at", "updated_at", "amount", "overdue", "day", "next_amount",
-			"count", "gross", "fee", "fees", "agreed_rates",
+			"count", "gross", "fee", "fees", "agreed_rates", "reversal_rule",
 		}).
-			AddRow("c1", "a1", "SUMUP", "SumUp", "ACTIVE", true, 60, nil, "", nil, now, now, "0", "0", nil, nil, 2, "150", "4.5", []byte(fees), []byte(`[{"cardBrand":"visa","paymentMethod":"CREDIT_CARD","installmentsFrom":2,"installmentsTo":6,"rate":"4.59"}]`)).
-			AddRow("c2", "a1", "PAGBANK", "PagBank", "ACTIVE", true, 60, nil, "", nil, now, now, "0", "0", nil, nil, 0, "0", "0", []byte("[]"), []byte("[]")))
+			AddRow("c1", "a1", "SUMUP", "SumUp", "ACTIVE", true, 60, nil, "", nil, now, now, "0", "0", nil, nil, 2, "150", "4.5", []byte(fees), []byte(`[{"cardBrand":"visa","paymentMethod":"CREDIT_CARD","installmentsFrom":2,"installmentsTo":6,"rate":"4.59"}]`), []byte(`{"cancellation":"NEVER","chargeback":"ALWAYS"}`)).
+			AddRow("c2", "a1", "PAGBANK", "PagBank", "ACTIVE", true, 60, nil, "", nil, now, now, "0", "0", nil, nil, 0, "0", "0", []byte("[]"), []byte("[]"), []byte(`{"cancellation":"NEVER","chargeback":"ALWAYS"}`)))
 
 	items, err := NewRepository(db).ListConnectionOverviews(context.Background(), "")
 	require.NoError(t, err)
