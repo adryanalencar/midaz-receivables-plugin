@@ -25,23 +25,23 @@ type SettlementDeductionItem struct {
 }
 
 // SettleMatchedReceivableInput is sent by the external reconciler once it has decided that a
-// bank deposit corresponds to one or more receivables. The deposit is then posted in Midaz with
-// the receivables account as its source (never from the external clearing account).
+// bank deposit corresponds to one or more receivables. The Open Finance plugin posted the deposit from
+// the external account when it arrived, so here the receivables go to the external account: what was
+// owed has been paid, and the bank account is not touched again.
 type SettleMatchedReceivableInput struct {
-	OrganizationID           string                    `json:"organizationId"`
-	LedgerID                 string                    `json:"ledgerId"`
-	ReconciliationID         string                    `json:"reconciliationId"`         // Reference of the reconciler's decision
-	BankTransactionID        string                    `json:"bankTransactionId"`        // e.g. "OFP-SICREDI-998877"
-	TargetOpenFinanceAccount string                    `json:"targetOpenFinanceAccount"` // e.g. "@contadomeucliente_of_sicredi"
-	TotalDepositAmount       decimal.Decimal           `json:"totalDepositAmount"`       // Net amount deposited in bank
-	SettlementDate           time.Time                 `json:"settlementDate"`
-	Items                    []MatchedReceivableItem   `json:"items"`
-	Deductions               []SettlementDeductionItem `json:"deductions,omitempty"` // Tariffs/deductions deducted by acquirer
+	OrganizationID     string                    `json:"organizationId"`
+	LedgerID           string                    `json:"ledgerId"`
+	ReconciliationID   string                    `json:"reconciliationId"`   // Reference of the reconciler's decision
+	BankTransactionID  string                    `json:"bankTransactionId"`  // e.g. "OFP-SICREDI-998877"
+	TotalDepositAmount decimal.Decimal           `json:"totalDepositAmount"` // Net amount deposited in bank
+	SettlementDate     time.Time                 `json:"settlementDate"`
+	Items              []MatchedReceivableItem   `json:"items"`
+	Deductions         []SettlementDeductionItem `json:"deductions,omitempty"` // Tariffs/deductions deducted by acquirer
 	// Surplus is what the deposit has above the receivables, such as cents of rounding. It belongs to
-	// no installment, so it comes from the external account.
+	// no installment, so nothing is written off for it.
 	Surplus decimal.Decimal `json:"surplus"`
 	// FeeExcess is how much the fees booked from the agreed rates were above what the acquirer kept. It
-	// goes back from the MDR account to the deposit.
+	// leaves the MDR account, because it came in the deposit.
 	FeeExcess decimal.Decimal `json:"feeExcess"`
 }
 
@@ -101,7 +101,7 @@ func (h *SettleMatchedReceivableHandler) Execute(ctx context.Context, input Sett
 	return err
 }
 
-// Settle posts a bank deposit in Midaz with the matched receivables as its source.
+// Settle writes off in Midaz the receivables a bank deposit paid.
 //
 // It is safe to repeat with the same input: every item is validated before anything is posted, and
 // when a previous call already posted the settlement (some items carry this reconciliationId) only
@@ -222,37 +222,9 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 			Metadata:     map[string]any{"reason": FeeTypeMDRAdjustment, "bank_tx_id": input.BankTransactionID},
 		})
 	}
-	surplus := input.Surplus
-	if surplus.IsPositive() {
-		// Both would use the external account, on opposite sides, so the loan takes the surplus.
-		input.Deductions = append([]SettlementDeductionItem(nil), input.Deductions...)
-		for i := range input.Deductions {
-			if ded := &input.Deductions[i]; ded.FeeType == FeeTypeLoanRepayment {
-				taken := decimal.Min(surplus, ded.Amount)
-				ded.Amount, surplus = ded.Amount.Sub(taken), surplus.Sub(taken)
-			}
-		}
-	}
-	if surplus.IsPositive() {
-		sourceLegs = append(sourceLegs, domain.TransactionSourceLeg{
-			AccountAlias: domain.ExternalBRLAccountAlias,
-			Amount:       surplus,
-			Description:  "Deposit above the receivables",
-			Metadata:     map[string]any{"reason": "ROUNDING", "bank_tx_id": input.BankTransactionID},
-		})
-	}
-
 	totalSourcesAmount := decimal.Zero
 	for _, leg := range sourceLegs {
 		totalSourcesAmount = totalSourcesAmount.Add(leg.Amount)
-	}
-
-	targetOpenFinanceAccount := input.TargetOpenFinanceAccount
-	if targetOpenFinanceAccount == "" && parentAccount != nil && parentAccount.CheckingAccountAlias != "" {
-		targetOpenFinanceAccount = parentAccount.CheckingAccountAlias
-	}
-	if targetOpenFinanceAccount == "" {
-		return nil, fmt.Errorf("settle_matched_receivable: targetOpenFinanceAccount is required and no default checking account alias is set")
 	}
 
 	feeAccountAlias := ""
@@ -290,9 +262,13 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 		}
 	}
 
-	if !input.TotalDepositAmount.IsZero() && !totalSourcesAmount.Sub(totalDeductions).Equal(input.TotalDepositAmount) {
-		return nil, fmt.Errorf("%w: receivables, surplus and fee excess %s minus deductions %s do not equal the deposit %s", ErrSettlementConflict,
-			totalSourcesAmount.StringFixed(2), totalDeductions.StringFixed(2), input.TotalDepositAmount.StringFixed(2))
+	writtenOff := totalSourcesAmount.Sub(totalDeductions)
+	if !writtenOff.IsPositive() {
+		return nil, fmt.Errorf("%w: the deductions %s take all of the receivables %s", ErrSettlementConflict, totalDeductions.StringFixed(2), totalSourcesAmount.StringFixed(2))
+	}
+	if !input.TotalDepositAmount.IsZero() && !writtenOff.Add(input.Surplus).Equal(input.TotalDepositAmount) {
+		return nil, fmt.Errorf("%w: receivables and fee excess %s minus deductions %s plus surplus %s do not equal the deposit %s", ErrSettlementConflict,
+			totalSourcesAmount.StringFixed(2), totalDeductions.StringFixed(2), input.Surplus.StringFixed(2), input.TotalDepositAmount.StringFixed(2))
 	}
 
 	// 2. COMMIT the pending transactions in Midaz (releases on-hold in @acquirer_<name> and credits @receivables)
@@ -305,16 +281,16 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 		}
 	}
 
-	// 3. Post atomic N:M transfer: N sources (@XPTO_receivables) -> Bank Account + Fee Subaccounts
+	// 3. Post atomic N:M transfer: N sources (@XPTO_receivables) -> External Account + Fee Subaccounts
 	settlePayload := &domain.MultiSourceTransactionPayload{
 		ChartOfAccountsGroupName: "OPEN_FINANCE_SYNC",
-		Description: fmt.Sprintf("Open Finance Deposit %s (Conciliated with %d Receivables)",
+		Description: fmt.Sprintf("%[2]d receivables paid by deposit %[1]s",
 			input.BankTransactionID, receivablesCount),
 		Code:                    input.BankTransactionID,
 		TotalAmount:             totalSourcesAmount,
 		AssetCode:               "BRL",
 		Sources:                 sourceLegs,
-		DestinationAccountAlias: targetOpenFinanceAccount,
+		DestinationAccountAlias: domain.ExternalBRLAccountAlias,
 		Deductions:              deductionLegs,
 		Metadata: map[string]any{
 			"reconciliation_id":       input.ReconciliationID,
@@ -335,7 +311,7 @@ func (h *SettleMatchedReceivableHandler) Settle(ctx context.Context, input Settl
 }
 
 // finishSettlement runs the steps that follow the Midaz posting: marking installments as reconciled
-// and telling Open Finance that the deposit is already in the ledger.
+// and telling Open Finance which transaction wrote off the sales of the deposit.
 func (h *SettleMatchedReceivableHandler) finishSettlement(ctx context.Context, input SettleMatchedReceivableInput, result *SettlementResult, installments []*domain.Installment, settlementDate time.Time) (*SettlementResult, error) {
 	settleTxID := result.MidazTransactionID
 

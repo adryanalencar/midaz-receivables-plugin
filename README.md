@@ -15,10 +15,10 @@ Fintechs, marketplaces, and merchant aggregators operating across multiple busin
 This plugin acts as the bridge between **Card Acquirers** and **Midaz Ledger**, and exposes what the external Arcv reconciler needs:
 * **Receivables Account Provisioning:** Provisions merchant receivables accounts (`@<alias>_receivables`) in Midaz and allows binding multiple acquirer credentials to them (1 Account : $N$ Connections).
 * **D+0 (Sale Ingestion):** Ingests card sales from SumUp/PagBank/Aditum and books them into `@<alias>_receivables` funded from Midaz's single `@external/BRL` account through the internal `@acquirer_<name>` liquidity account (origin identified by the `origin`/`acquirer` metadata).
-* **D+X (Settlement Day):** When the bank deposit arrives on a connection with `reconciliation_enabled`, `plugin-openfinance` holds it (no Midaz posting) until the reconciler decides. The reconciler reads the expected installments here (`GET /v1/installments`).
-* **Midaz Settlement (Double-Entry Extinguishment):** When the reconciler pairs the deposit with receivables, it calls `POST /v1/internal/settlements` and this plugin executes an atomic transfer in Midaz:
-  $$\texttt{@<alias>\_receivables} \longrightarrow \texttt{@<alias>\_of\_<bank>}$$
-  The receivable is cleared, liquid cash is made available, and balance sheet integrity is preserved with **zero duplication**.
+* **D+X (Settlement Day):** When the bank deposit arrives on a connection with `reconciliation_enabled`, `plugin-openfinance` posts it (`@external/BRL` to the bank account) and marks it as awaiting the reconciler. The reconciler reads the expected installments here (`GET /v1/installments`).
+* **Midaz Settlement (Double-Entry Extinguishment):** When the reconciler pairs the deposit with receivables, it calls `POST /v1/internal/settlements` and this plugin writes them off in one Midaz transaction:
+  $$\texttt{@<alias>\_receivables} \longrightarrow \texttt{@external/BRL}$$
+  The receivable is cleared and the deposit, already in the bank account, is not posted again: **zero duplication**. This version and the `plugin-openfinance` that posts deposits on arrival go up together, with the reconciler stopped.
 
 ---
 
@@ -28,11 +28,12 @@ This plugin acts as the bridge between **Card Acquirers** and **Midaz Ledger**, 
 flowchart TD
     Acq["Acquirers (SumUp, PagBank, Aditum)"] --> Ingest["Receivables plugin: ingestion + MDR split"]
     Ingest -->|"D+0: book net receivable"| Agenda["@merchant_receivables"]
-    OF["Open Finance plugin"] -->|"deposit on reconciliation-enabled connection: held, not posted"| Held["AWAITING_RECONCILIATION"]
+    OF["Open Finance plugin"] -->|"deposit on reconciliation-enabled connection: posted, then waits"| Held["AWAITING_RECONCILIATION"]
     Rec["Arcv reconciler (external)"] -->|"GET /v1/installments"| Ingest
-    Rec -->|"GET held lines"| OF
+    Rec -->|"GET awaiting deposits"| OF
     Rec -->|"POST /v1/internal/settlements"| Settle["Receivables plugin: settlement"]
-    Settle -->|"D+X: receivables -> bank account (+ fees)"| Liquid["@merchant_of_bank"]
+    Settle -->|"D+X: receivables -> external (+ fees)"| Liquid["@external/BRL"]
+    OF -->|"on arrival: external -> bank account"| Bank["@merchant_of_bank"]
     Settle -->|"mark-processed"| OF
 ```
 
@@ -41,7 +42,7 @@ flowchart TD
 | Method | Route | Purpose |
 | --- | --- | --- |
 | `GET` | `/v1/installments?accountId=&status=&acquirer=&from=&to=&limit=&offset=` | Expected installments across accounts, each with its `receivableCode` and the date, method, brand and installment count of its sale |
-| `POST` | `/v1/internal/settlements` | Requires `Authorization: Bearer <INTERNAL_API_TOKEN>`. Posts the deposit with the receivables as source |
+| `POST` | `/v1/internal/settlements` | Requires `Authorization: Bearer <INTERNAL_API_TOKEN>`. Writes off the receivables a deposit paid |
 
 `POST /v1/internal/settlements` body:
 
@@ -49,7 +50,6 @@ flowchart TD
 {
   "bankTransactionId": "TX-123",
   "reconciliationId": "decision-42",
-  "targetOpenFinanceAccount": "@merchant_of_sicredi",
   "settlementDate": "2026-12-18T00:00:00Z",
   "items": [{ "receivableCode": "REC-SUMUP-987654321-1@5f0c2c1e7b0d4b7c9a3e2d1f0a9b8c7d", "amount": "97.00" }],
   "deductions": [{ "feeType": "MACHINE_RENTAL", "chargedBy": "SUMUP", "description": "POS rental", "amount": "49.90" }],
@@ -58,7 +58,7 @@ flowchart TD
 }
 ```
 
-Receivables plus `surplus` and `feeExcess` minus `deductions` must equal the deposit. `surplus` (optional) is money that belongs to no installment, such as cents of rounding; it is posted from `@external/BRL`.
+Receivables plus `surplus` and `feeExcess` minus `deductions` must equal the deposit. `surplus` (optional) is money that belongs to no installment, such as cents of rounding; it is already in the bank account with the deposit and is not posted here.
 
 Sales whose fee came from the agreed rates (`feeEstimated` in the installments) are corrected with the fee the deposit reveals: above the agreed rate, a deduction of type `MDR_ADJUSTMENT`; below it, `feeExcess`. Both are posted against the MDR account, so it ends with what the acquirer really charged.
 

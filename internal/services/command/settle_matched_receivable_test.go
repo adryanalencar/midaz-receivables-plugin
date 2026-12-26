@@ -75,7 +75,7 @@ func TestSettleMatchedReceivableHandler_Execute(t *testing.T) {
 		// Multi-source transfer with Deductions to Midaz
 		midazClient.On("PostMultiSourceTransaction", mock.Anything, "org_1", "led_1", mock.MatchedBy(func(tx *domain.MultiSourceTransactionPayload) bool {
 			return tx.Code == "OFP-SICREDI-BANKTX-9988" &&
-				tx.DestinationAccountAlias == "@merchant_z_bank_sicredi" &&
+				tx.DestinationAccountAlias == domain.ExternalBRLAccountAlias &&
 				tx.TotalAmount.Equal(decimal.NewFromFloat(300.00)) &&
 				len(tx.Sources) == 2 &&
 				len(tx.Deductions) == 1 &&
@@ -95,13 +95,12 @@ func TestSettleMatchedReceivableHandler_Execute(t *testing.T) {
 
 		handler := NewSettleMatchedReceivableHandler(repo, midazClient).WithOpenFinanceNotifier(notifier)
 		err := handler.Execute(context.Background(), SettleMatchedReceivableInput{
-			OrganizationID:           "org_1",
-			LedgerID:                 "led_1",
-			ReconciliationID:         "run_101",
-			BankTransactionID:        "OFP-SICREDI-BANKTX-9988",
-			TargetOpenFinanceAccount: "@merchant_z_bank_sicredi",
-			TotalDepositAmount:       decimal.NewFromFloat(250.10),
-			SettlementDate:           settleDate,
+			OrganizationID:     "org_1",
+			LedgerID:           "led_1",
+			ReconciliationID:   "run_101",
+			BankTransactionID:  "OFP-SICREDI-BANKTX-9988",
+			TotalDepositAmount: decimal.NewFromFloat(250.10),
+			SettlementDate:     settleDate,
 			Items: []MatchedReceivableItem{
 				{
 					ReceivableCode: "REC-SUMUP-SUMUP_NSU_100-1",
