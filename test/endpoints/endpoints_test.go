@@ -88,8 +88,16 @@ func TestEveryRouteWorks(t *testing.T) {
 	require.Len(t, sale.(map[string]any)["installments"], 1)
 	require.Len(t, items(e.call("", "GET", "/v1/internal/sales/changes?limit=10", "", 200)), 3)
 
+	report := items(e.call(s.company, "GET", "/v1/reports/sales?connectionId="+s.sumup+"&from=2020-01-01", "", 200))
+	require.Len(t, report, 1)
+	kind := report[0].(map[string]any)
+	require.EqualValues(t, []any{3.0, "300", "9", "9", false}, []any{kind["count"], kind["grossAmount"], kind["feeAmount"], kind["agreedFeeAmount"], kind["feeEstimated"]})
+
 	e.call(s.company, "POST", sumup+"/sales/S1/cancel", `{"reason":"desistência"}`, 200)
 	e.call(s.company, "POST", sumup+"/sales/S2/chargeback", "", 200)
+	kind = items(e.call(s.company, "GET", "/v1/reports/sales", "", 200))[0].(map[string]any)
+	require.EqualValues(t, []any{1.0, "100", 2.0, "200"}, []any{kind["count"], kind["grossAmount"], kind["reversedCount"], kind["reversedAmount"]})
+	require.Empty(t, items(e.call(s.company, "GET", "/v1/reports/sales?to=2020-01-01", "", 200)))
 	left := items(e.call(s.company, "GET", "/v1/installments?status=PENDING_SETTLEMENT&connectionId="+s.sumup, "", 200))
 	require.Len(t, left, 1)
 	settlement := quoted(`{"bankTransactionId":"BANK-1","reconciliationId":%q,"targetOpenFinanceAccount":"@bank%s","totalDepositAmount":"97","settlementDate":%q,"items":[{"receivableCode":%q}]}`,
@@ -155,6 +163,7 @@ func TestRoutesRefuseWhatIsNotTheirs(t *testing.T) {
 	}
 	assert.Empty(t, items(e.call(other.company, "GET", "/v1/sales", "", 200)))
 	assert.Empty(t, items(e.call(other.company, "GET", "/v1/agenda", "", 200)))
+	assert.Empty(t, items(e.call(other.company, "GET", "/v1/reports/sales", "", 200)))
 	assert.Empty(t, items(e.call(other.company, "GET", "/v1/installments", "", 200)))
 }
 
