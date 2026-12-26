@@ -25,28 +25,28 @@ sequenceDiagram
     participant OF as Plugin Open Finance
     participant REC as Plugin Receivables
     participant MID as Midaz Ledger
-    participant MAT as Matcher 6 (Tenant Context)
+    participant ARC as Arcv reconciler
 
-    Note over OF,REC: Setup: Mother Account (@merchant_alpha) & Subaccounts
-    OF->>MAT: Provision/Verify Matcher Context (ctx_merchant_alpha)
-    REC->>MAT: Upload Source A (Receivables Agenda)
-
-    Note over OF,MAT: D+X Bank Statement Sync
+    Note over OF,MID: D+X Bank Statement Sync
     OF->>OF: Fetch new transaction (R$ 250.10 from SumUp)
-    alt reconciliation_enabled == true
-        OF->>MAT: Upload credit line to Source B (ctx_merchant_alpha)
-        MAT->>MAT: Automated Matching & Discrepancy Detection
-        MAT->>REC: Webhook: Approved Match (Bank Deposit + N Receivables + Fee Deduction)
-        loop For each matched receivable
-            REC->>MID: POST /transactions/{id}/commit (Commit pending hold)
+    OF->>MID: Post it on arrival (@external/BRL -> @merchant/bank_sicredi, date of the bank)
+    opt Credit on a connection with reconciliation_enabled
+        OF->>OF: Status AWAITING_RECONCILIATION
+        ARC->>OF: GET awaiting deposits
+        ARC->>REC: GET /v1/installments
+        alt Paired with receivables
+            ARC->>REC: POST /v1/internal/settlements
+            REC->>MID: Write-off (N receivables -> @external/BRL + fee subaccount)
+            REC->>OF: POST /v1/internal/transactions/mark-processed
+        else Not the money of sales
+            ARC->>OF: POST /v1/internal/transactions/{id}/post (posts nothing)
         end
-        REC->>MID: POST /transactions (Multi-Leg: N sources -> Bank Account + Fee Subaccount)
-        REC->>OF: POST /v1/internal/transactions/mark-processed (ACK Handshake)
-        OF->>OF: Record bank_transaction_id in processed_transactions
-    else Non-Reconciled Bank Transaction
-        OF->>MID: Direct double-entry post (@external/BRL:openfinance -> @merchant/bank_sicredi)
     end
 ```
+
+Midaz is the source of truth of what moved: each bank line is there from the moment it arrives. A deposit of sales has two
+transactions, the deposit and the write-off, and together they leave the balances as a transfer from the receivables to the
+bank account would. Both plugins must run the versions that agree on this: go up with the two together and the reconciler stopped.
 
 ---
 
@@ -89,16 +89,14 @@ Every merchant profile is represented by a **Mother Account** in Midaz with nati
 
 ## 4. The Inter-Plugin ACK Handshake Endpoint
 
-To guarantee that Open Finance never reprocesses or duplicates a bank transaction that was already settled by Receivables:
+Tells Open Finance which transaction wrote off the sales a deposit paid:
 
 * **Endpoint:** `POST /v1/internal/transactions/mark-processed`
-* **Port:** `http://plugin-openfinance:8085`
 * **Payload:**
 ```json
 {
   "bankTransactionId": "OFP-SICREDI-998877",
-  "midazTransactionCode": "MIDAZ-MULTI-777",
-  "status": "SETTLED_VIA_RECEIVABLES"
+  "midazTransactionCode": "MIDAZ-MULTI-777"
 }
 ```
-* **Behavior:** Open Finance registers the record into its `processed_transactions` table with status `SETTLED_VIA_RECEIVABLES`. Subsequent polling or webhooks bypass this transaction.
+* **Behavior:** Records the code and the status `SETTLED_VIA_RECEIVABLES` next to the deposit. Nothing is posted.

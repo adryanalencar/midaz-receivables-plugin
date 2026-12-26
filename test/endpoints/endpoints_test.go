@@ -100,8 +100,8 @@ func TestEveryRouteWorks(t *testing.T) {
 	require.Empty(t, items(e.call(s.company, "GET", "/v1/reports/sales?to=2020-01-01", "", 200)))
 	left := items(e.call(s.company, "GET", "/v1/installments?status=PENDING_SETTLEMENT&connectionId="+s.sumup, "", 200))
 	require.Len(t, left, 1)
-	settlement := quoted(`{"bankTransactionId":"BANK-1","reconciliationId":%q,"targetOpenFinanceAccount":"@bank%s","totalDepositAmount":"97","settlementDate":%q,"items":[{"receivableCode":%q}]}`,
-		uuid.NewString(), s.company[:8], time.Now().UTC().Format(time.RFC3339), field(left[0], "receivableCode"))
+	settlement := quoted(`{"bankTransactionId":"BANK-1","reconciliationId":%q,"totalDepositAmount":"97","settlementDate":%q,"items":[{"receivableCode":%q}]}`,
+		uuid.NewString(), time.Now().UTC().Format(time.RFC3339), field(left[0], "receivableCode"))
 	e.call("", "POST", "/v1/internal/settlements", settlement, 200)
 	e.call("", "POST", "/v1/internal/settlements", settlement, 200) // repeating is safe
 	require.Empty(t, items(e.call(s.company, "GET", "/v1/installments?status=PENDING_SETTLEMENT&connectionId="+s.sumup, "", 200)))

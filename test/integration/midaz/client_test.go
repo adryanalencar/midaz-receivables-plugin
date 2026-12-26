@@ -259,32 +259,39 @@ func TestClient_MultiSourceNto1(t *testing.T) {
 	}
 }
 
-// Cents the deposit has above the receivables come from the external account in the same transaction.
-func TestClient_PostMultiSourceWithSurplusFromExternal(t *testing.T) {
+// The Open Finance plugin posts the deposit when it arrives and the settlement writes off the sales later. The money is in
+// the bank account once, and the external account ends as if the receivables had gone straight to the bank.
+func TestClient_DepositThenWriteOffCountTheMoneyOnce(t *testing.T) {
 	l := NewLedger(t)
 	c := newClient(l)
-	recv := uniq("@receivables_sumup")
-	bank := uniq("@bank_itau")
-	l.MustAccount(t, recv, "deposit", "")
-	l.MustAccount(t, bank, "deposit", "")
-	l.Fund(t, recv, "147.00")
+	recv, bank, fee := uniq("@receivables_sumup"), uniq("@bank_itau"), uniq("@fees")
+	for _, alias := range []string{recv, bank, fee} {
+		l.MustAccount(t, alias, "deposit", "")
+	}
+	l.Fund(t, recv, "150.00") // the sales
+	l.AssertBalance(t, ExternalBRL, "-150", "0")
 
+	l.Fund(t, bank, "130.03") // the deposit: 150 of sales, less 5 of rental and 15 of a loan, plus 3 cents
+	l.AssertBalance(t, bank, "130.03", "0")
 	_, err := c.PostMultiSourceTransaction(context.Background(), l.OrgID, l.LedgerID, &domain.MultiSourceTransactionPayload{
-		Description: "settlement with surplus",
-		Code:        "SETTLE-" + uuid.NewString(),
-		TotalAmount: decimal.RequireFromString("147.03"),
-		AssetCode:   "BRL",
+		Description: "write-off", Code: "BANK-" + uuid.NewString(), TotalAmount: decimal.RequireFromString("150.00"), AssetCode: "BRL",
 		Sources: []domain.TransactionSourceLeg{
-			{AccountAlias: recv, Amount: decimal.RequireFromString("147.00"), Description: "R1"},
-			{AccountAlias: domain.ExternalBRLAccountAlias, Amount: decimal.RequireFromString("0.03"), Description: "Deposit above the receivables", Metadata: map[string]any{"reason": "ROUNDING"}},
+			{AccountAlias: recv, Amount: decimal.RequireFromString("100.00"), Description: "R1"},
+			{AccountAlias: recv, Amount: decimal.RequireFromString("50.00"), Description: "R2"},
 		},
-		DestinationAccountAlias: bank,
+		DestinationAccountAlias: domain.ExternalBRLAccountAlias,
+		Deductions: []domain.TransactionDestinationLeg{
+			{AccountAlias: fee, Amount: decimal.RequireFromString("5.00"), Description: "rental"},
+			{AccountAlias: domain.ExternalBRLAccountAlias, Amount: decimal.RequireFromString("15.00"), Description: "loan"},
+		},
 	})
 	if err != nil {
 		t.Fatalf("PostMultiSourceTransaction: %v", err)
 	}
 	l.AssertBalance(t, recv, "0", "0")
-	l.AssertBalance(t, bank, "147.03", "0")
+	l.AssertBalance(t, bank, "130.03", "0")
+	l.AssertBalance(t, fee, "5", "0")
+	l.AssertBalance(t, ExternalBRL, "-135.03", "0")
 }
 
 // The fee booked from the agreed rates is corrected by the deposit: the MDR account ends with the real one.

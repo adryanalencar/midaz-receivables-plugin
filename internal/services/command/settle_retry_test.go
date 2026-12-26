@@ -14,7 +14,7 @@ import (
 func settleInput(codes ...string) SettleMatchedReceivableInput {
 	in := SettleMatchedReceivableInput{
 		OrganizationID: "org", LedgerID: "led", ReconciliationID: "group-1",
-		BankTransactionID: "BANK-1", TargetOpenFinanceAccount: "@bank",
+		BankTransactionID: "BANK-1",
 	}
 	for _, c := range codes {
 		in.Items = append(in.Items, MatchedReceivableItem{ReceivableCode: c})
@@ -90,8 +90,8 @@ func TestSettle_RejectsAmountsThatDoNotAddUp(t *testing.T) {
 	midaz.AssertNotCalled(t, "CommitTransaction", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
-// Cents above the receivables enter from the external account; the receivables keep their own amount.
-func TestSettle_SurplusComesFromTheExternalAccount(t *testing.T) {
+// Cents above the receivables came in the deposit and pay nothing: the receivables keep their own amount.
+func TestSettle_SurplusWritesNothingOff(t *testing.T) {
 	newInput := func(surplus string) SettleMatchedReceivableInput {
 		in := settleInput("REC-SUMUP-A-1")
 		in.TotalDepositAmount, in.Surplus = decimal.RequireFromString("50.03"), decimal.RequireFromString(surplus)
@@ -111,9 +111,8 @@ func TestSettle_SurplusComesFromTheExternalAccount(t *testing.T) {
 
 	midaz.On("CommitTransaction", mock.Anything, "org", "led", "rec_A").Return(nil).Once()
 	midaz.On("PostMultiSourceTransaction", mock.Anything, "org", "led", mock.MatchedBy(func(tx *domain.MultiSourceTransactionPayload) bool {
-		return tx.TotalAmount.Equal(decimal.RequireFromString("50.03")) && len(tx.Sources) == 2 &&
-			tx.Sources[0].AccountAlias == "@rec" && tx.Sources[0].Amount.Equal(decimal.NewFromInt(50)) &&
-			tx.Sources[1].AccountAlias == domain.ExternalBRLAccountAlias && tx.Sources[1].Amount.Equal(decimal.RequireFromString("0.03")) &&
+		return tx.TotalAmount.Equal(decimal.NewFromInt(50)) && len(tx.Sources) == 1 && tx.Sources[0].AccountAlias == "@rec" &&
+			tx.DestinationAccountAlias == domain.ExternalBRLAccountAlias &&
 			tx.Metadata["receivables_count"] == 1
 	})).Return("MIDAZ-1", nil).Once()
 	repo.On("MarkInstallmentReconciled", mock.Anything, "inst_A", "MIDAZ-1", "group-1", mock.Anything).Return(nil).Once()
@@ -157,6 +156,9 @@ func TestSettle_CorrectsEstimatedFeesInTheMDRAccount(t *testing.T) {
 		func() (*domain.MultiSourceTransactionPayload, error) { return run("49", "1", adjustment) },
 		func() (*domain.MultiSourceTransactionPayload, error) { return run("49", "-1") },
 		func() (*domain.MultiSourceTransactionPayload, error) { return run("51", "2") },
+		func() (*domain.MultiSourceTransactionPayload, error) { // the deductions leave nothing to write off
+			return run("0", "0", SettlementDeductionItem{FeeType: "MACHINE_RENTAL", Amount: decimal.NewFromInt(50)})
+		},
 	} {
 		tx, err := wrong()
 		require.ErrorIs(t, err, ErrSettlementConflict)

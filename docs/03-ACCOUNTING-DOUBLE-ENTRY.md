@@ -11,8 +11,10 @@ Furthermore, future receivables are inherently **unsettled commitments**:
 - On sale capture ($D+0$), the claim is recorded in Midaz with **`pending: true`**, placing funds on hold in the acquirer's internal liquidity account without releasing spendable liquid balance.
 - On settlement ($D+X$), once bank statement credits are conciliated via **Matcher 6**, two actions occur atomically:
   1. The pending transactions in the acquirer account are committed (`POST .../transactions/{id}/commit`), actualizing the credit in `@<merchant>/receivables`.
-  2. An **atomic $N:M$ multi-leg transfer** moves the funds from `@<merchant>/receivables` into the merchant's mirrored bank account (`@<merchant>/bank_<name>`), routing any fee deductions (e.g., machine rental) to `@<merchant>/receivables/fees`.
-  3. An internal acknowledgment notification is dispatched to `plugin-openfinance` to mark the bank transaction as processed.
+  2. An **atomic $N:M$ multi-leg transfer** writes the claims off from `@<merchant>/receivables` to `@external/BRL`, routing any fee deductions (e.g., machine rental) to `@<merchant>/receivables/fees`.
+  3. An internal acknowledgment notification is dispatched to `plugin-openfinance` to record which transaction wrote off the sales of the deposit.
+
+The deposit itself is posted by `plugin-openfinance` when it arrives (`@external/BRL` to `@<merchant>/bank_<name>`), so the settlement never touches the bank account.
 
 ---
 
@@ -132,16 +134,16 @@ To guarantee strict tenant isolation, multi-CNPJ segregation, and avoid Midaz ba
 
 ### Phase 2: Reconciliation & Multi-Leg Settlement ($D+X$)
 
-1. **Bank Statement Sync:** SumUp deposits R$ 250.10 in Sicredi (R$ 300.00 in sales minus R$ 49.90 POS terminal rental).
+1. **Bank Statement Sync:** SumUp deposits R$ 250.10 in Sicredi (R$ 300.00 in sales minus R$ 49.90 POS terminal rental). `plugin-openfinance` posts it from `@external/BRL` to `@merchant_alpha/bank_sicredi`.
 2. **Matcher 6 Reconciliation:** Matcher 6 (running in the dedicated Context for `@merchant_alpha`) reconciles the bank credit against the 3 receivables.
 3. **Execution Sequence:**
    - **Step A:** `POST /transactions/{midaz_receivable_tx_id}/commit` for each of the 3 receivables.
-   - **Step B:** Atomic $N:M$ settlement transfer:
+   - **Step B:** Atomic $N:M$ write-off. The money of the deposit is already in the bank account, so it is balanced against `@external/BRL`:
 
 ```json
 {
   "chartOfAccountsGroupName": "OPEN_FINANCE_SYNC",
-  "description": "Open Finance Deposit OFP-SICREDI-998877 (Conciliated with 3 Receivables)",
+  "description": "3 receivables paid by deposit OFP-SICREDI-998877",
   "code": "OFP-SICREDI-998877",
   "send": {
     "asset": "BRL",
@@ -156,9 +158,9 @@ To guarantee strict tenant isolation, multi-CNPJ segregation, and avoid Midaz ba
     "distribute": {
       "to": [
         {
-          "accountAlias": "@merchant_alpha/bank_sicredi",
+          "accountAlias": "@external/BRL",
           "amount": { "asset": "BRL", "value": "250.10" },
-          "description": "Liquid Bank Deposit"
+          "description": "Paid by the bank deposit"
         },
         {
           "accountAlias": "@merchant_alpha/receivables/fees",
